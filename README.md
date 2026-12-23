@@ -96,9 +96,10 @@ py -3 autorig.py --edit-markers examples\mannequin_T.glb --markers .\my-markers.
 py -3 autorig.py examples\mannequin_T.glb --markers .\my-markers.json --output .\output
 py -3 autorig.py C:\Characters --formats blend fbx glb --threads 0 --rig controls
 py -3 autorig.py C:\Characters --formats fbx glb --rig deform
+py -3 autorig.py C:\Characters --timeout 120
 ```
 
-`--rig controls` is the default. `--rig deform` skips the native control layer, leaving a deform-only armature. Marker files apply to exactly one model. Folder processing is non-recursive and does not change inputs. Every job gets a unique directory. The CLI returns nonzero if any input is rejected.
+`--rig controls` is the default. `--rig deform` skips the native control layer, leaving a deform-only armature. Marker files apply to exactly one model. Folder processing is non-recursive and does not change inputs. Every job gets a unique directory. A Blender run that exceeds `--timeout` minutes (default 60, 0 for no limit) is stopped and reported as a failure. The CLI returns nonzero if any input is rejected.
 
 ## Automatic release gate for new skeletons
 
@@ -114,6 +115,8 @@ py -3 autorig.py C:\Characters --formats fbx glb --rig deform
 Strict deform validation thresholds remain P99 edge stretch <=2.2x, P01 compression >=0.25x, maximum single-edge stretch <=8x, and fraction of triangles reduced below 8% original area <=2.5%. Containment requires at least 90% sampled bone points inside the body and at least three of five inside per bone. Local digit limits are slightly expanded, and cross-digit weights in detected digit regions must be zero. IK rest checks constrain maximum evaluated vertex displacement to 0.15% of body height, maximum joint displacement to 0.1%, and maximum rotation discrepancy to 3 degrees; reach error must stay within 0.3% of height and limb length change within 0.1%. The control motion tests are finite samples, not continuous animation certification. The report records measured values.
 
 The overlap audit tests selected distinct dominant body regions with Blender BVH triangle overlap queries, filters topology-adjacent triangles, excludes ambiguous interfaces and uses a threshold of at least 12 new overlap pairs or 0.3% of the smaller region. It is not a full self-intersection or clothing collision solver.
+
+Importers split vertices along UV and hard-normal seams. Weights are solved on a temporary surface where vertices at identical positions are joined, then copied to every split vertex, so seams stay closed when posed. The exported mesh keeps its vertices and UVs. A job fails if weights differ across a seam; `seams` in `report.json` records the split vertex count and the largest difference.
 
 ## Outputs
 
@@ -139,7 +142,7 @@ py -3 tests\run_regression.py --quick --output .\regression
 blender --background --python-exit-code 1 --python tests\test_snap.py -- path\to\character.blend
 ```
 
-Isolated numerical tests: `tests/test_weights.py`, `tests/test_hands.py`, `tests/test_markers.py` use NumPy on the developer Python interpreter. Blender bundles NumPy for the engine. `tests/test_collision.py` runs inside Blender.
+Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` runs inside Blender.
 
 ### Measured 0.3.0 release results
 

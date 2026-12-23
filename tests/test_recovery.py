@@ -1,5 +1,5 @@
 """Check crash recovery policy independently of Blender's native process."""
-import sys, tempfile, json, unittest
+import io, sys, tempfile, json, unittest
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
@@ -13,7 +13,7 @@ class Recovery(unittest.TestCase):
             def popen(cmd,**kwargs):
                 cmds.append(cmd)
                 p=MagicMock()
-                p.stdout=["AUTORIG | "+stage+"\n"]
+                p.stdout=io.StringIO("AUTORIG | "+stage+"\n")
                 p.wait.return_value=exit_code
                 if len(cmds)==2:
                     dest=Path(cmd[cmd.index("--output")+1])
