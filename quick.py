@@ -36,6 +36,7 @@ def guidance(reason):
         (('animation changed','duration changed'),'Keep the original clip. Retry with BLEND only.'),
         (('unbound','no skinned'),'Check that the mesh is bound to a single skeleton.'),
         (('blender exited','permission denied'),'Check Blender and folder permissions. See the job log for details.'),
+        (('time limit',),'Blender took too long. Try fewer vertices, or --timeout on the command line.'),
         (('vertex limit',),'Reduce the mesh to fewer than 300,000 vertices.'),
         (('no space',),'Free up disk space or choose a different output folder.')]:
         if any(key in low for key in terms):return tip

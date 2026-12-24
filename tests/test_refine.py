@@ -30,3 +30,5 @@ class RefinementTests(unittest.TestCase):
         np.testing.assert_array_equal(out[:6],w[:6])
         self.assertTrue(np.all(np.diff(out[:,1])>=0))
         self.assertEqual(out[-1,1],1.)
+
+if __name__=="__main__":unittest.main()

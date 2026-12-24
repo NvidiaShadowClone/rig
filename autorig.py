@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Local launcher and batch CLI; Python standard library only."""
-import argparse, os, shutil, sys, json, subprocess, time
+import argparse, os, shutil, sys, json, subprocess, threading, time
 from pathlib import Path
 from datetime import datetime
 import re, uuid
@@ -8,6 +8,13 @@ from resources import worker_count,worker_env
 
 ROOT=Path(__file__).resolve().parent
 EXTS={".glb",".gltf",".fbx",".obj",".stl"}
+TESTED_BLENDER=(4,3)
+JOB_TIMEOUT=60*60
+
+def blender_rank(path):
+    """Sort key: the tested release, then the same major version, then the newest."""
+    version=tuple(int(n) for n in re.findall(r"\d+",Path(path).parent.name))
+    return version[:2]==TESTED_BLENDER,version[:1]==TESTED_BLENDER[:1],version
 
 def find_blender():
     paths=[os.environ.get("BLENDER_PATH"),shutil.which("blender")]
@@ -16,7 +23,7 @@ def find_blender():
             if base:
                 for parent in [Path(base)/"Blender Foundation",Path(base)/"Programs"/"Blender Foundation"]:
                     if parent.exists():
-                        paths.extend(str(p) for p in sorted(parent.glob("Blender*/blender.exe"),reverse=True))
+                        paths.extend(str(p) for p in sorted(parent.glob("Blender*/blender.exe"),key=blender_rank,reverse=True))
     elif sys.platform=="darwin": paths.append("/Applications/Blender.app/Contents/MacOS/Blender")
     return next((str(Path(p).resolve()) for p in paths if p and Path(p).is_file()),"")
 
@@ -59,7 +66,8 @@ def get_report(dest,code):
     path.write_text(json.dumps(data,indent=2),encoding="utf-8")
     return data
 
-def run_job(blender,source,output,formats,method="auto",validation="strict",threads=0,emit=print,on_process=None,hands="auto",orientation="auto",collision="strict",markers=None,rig="controls"):
+def run_job(blender,source,output,formats,method="auto",validation="strict",threads=0,emit=print,on_process=None,hands="auto",orientation="auto",collision="strict",markers=None,rig="controls",timeout=JOB_TIMEOUT):
+    """timeout is in seconds for each Blender run; 0 waits forever."""
     threads=worker_count(threads)
     dest=create_job(output,source)
     emit("JOB "+str(dest))
@@ -68,6 +76,7 @@ def run_job(blender,source,output,formats,method="auto",validation="strict",thre
     log=dest.parent/(dest.name+".log")
     with log.open("w",encoding="utf-8") as stream:
         recovered=False
+        expired=threading.Event()
         for attempt in range(2):
             stage=""
             try:
@@ -75,6 +84,10 @@ def run_job(blender,source,output,formats,method="auto",validation="strict",thre
                                    encoding="utf-8",errors="replace",
                                    creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
                 if on_process: on_process(p)
+                def expire(process=p):
+                    if process.poll() is None:expired.set();process.kill()
+                timer=threading.Timer(timeout,expire) if timeout else None
+                if timer:timer.daemon=True;timer.start()
                 try:
                     for line in p.stdout:
                         stream.write(line); stream.flush()
@@ -83,14 +96,16 @@ def run_job(blender,source,output,formats,method="auto",validation="strict",thre
                             emit(stage)
                     code=p.wait()
                 finally:
+                    if timer:timer.cancel()
                     if p.poll() is None: p.kill(); p.wait()
+                    p.stdout.close()
                     if on_process: on_process(None)
             except OSError as exc:
                 code=1; emit(str(exc))
             # Only recover from a native crash during heat binding. Never
             # retry a normal validation rejection or an interrupted export.
             crash=code in (-11,-9,-6,134,137,139,3221225477,3221225495,3221225725)
-            if (attempt or method!="auto" or not crash or
+            if (attempt or method!="auto" or not crash or expired.is_set() or
                     stage!="AUTORIG | Generating Blender heat weights" or any(dest.iterdir())):
                 break
             recovered=True
@@ -99,6 +114,9 @@ def run_job(blender,source,output,formats,method="auto",validation="strict",thre
             emit("AUTORIG | "+note)
             cmd=command(blender,source,dest,formats,"geometry",validation,1,hands,orientation,collision,markers,rig)
     data=get_report(dest,code)
+    if expired.is_set() and data["status"]!="PASS":
+        data["error"]=f"Blender was stopped at the {timeout/60:g} minute time limit. Last step: "+(stage.removeprefix("AUTORIG | ") or "starting")
+        (dest/"report.json").write_text(json.dumps(data,indent=2),encoding="utf-8")
     if recovered:
         data.setdefault("warnings",[]).append(note)
         data["recovery"]="geometry_after_heat_exit"
@@ -121,6 +139,7 @@ def main():
     parser.add_argument("--method",choices=["auto","geometry","heat"],default="auto")
     parser.add_argument("--validation",choices=["strict","relaxed"],default="strict")
     parser.add_argument("--threads",type=int,default=0,help="Blender CPU threads, 0 for automatic sizing")
+    parser.add_argument("--timeout",type=float,default=JOB_TIMEOUT/60,help="Minutes allowed per Blender run, 0 for no limit")
     parser.add_argument("--hands",choices=["auto","required","body"],default="auto")
     parser.add_argument("--orientation",choices=["auto","preserve"],default="auto")
     parser.add_argument("--collision",choices=["report","strict","off"],default="strict")
@@ -146,7 +165,7 @@ def main():
     args.output=args.output.resolve(); args.output.mkdir(parents=True,exist_ok=True)
     failed=0
     for p in items:
-        _,data=run_job(args.blender,p,args.output,args.formats,args.method,args.validation,args.threads,hands=args.hands,orientation=args.orientation,collision=args.collision,markers=args.markers,rig=args.rig)
+        _,data=run_job(args.blender,p,args.output,args.formats,args.method,args.validation,args.threads,hands=args.hands,orientation=args.orientation,collision=args.collision,markers=args.markers,rig=args.rig,timeout=max(0,args.timeout)*60)
         failed+=data["status"]!="PASS"
     print(f"Batch complete: {len(items)-failed} accepted, {failed} rejected.")
     return int(failed>0)

@@ -15,7 +15,9 @@ from weights import geometry_weights, sanitize, verify, normalize, smooth_series
 
 import relaxed,adaptive,refine
 from surface import measures
+from seams import weld, edge_peak
 VERSION="0.7.0"
+TESTED_BLENDER=(4,3)
 def log(msg): print("AUTORIG | "+msg,flush=True)
 def read_mesh(obj):
     mesh=obj.data
@@ -194,7 +196,20 @@ def bind(o,rig,bones,w):
     m=o.modifiers.new("VaultLabz Skin","ARMATURE")
     m.object=rig; m.use_deform_preserve_volume=False
 
-def heat(o,rig,bones):
+def heat(o,rig,bones,v,t,joined):
+    """Blender heat weights, one row per joined vertex."""
+    if not joined.split:return heat_weights(o,rig,bones)
+    mesh=bpy.data.meshes.new("AutoRig joined surface")
+    mesh.from_pydata(joined.vertices(v).tolist(),[],joined.inverse[t].tolist())
+    mesh.validate()
+    copy=bpy.data.objects.new(mesh.name,mesh)
+    bpy.context.collection.objects.link(copy)
+    try:return heat_weights(copy,rig,bones)
+    finally:
+        bpy.data.objects.remove(copy,do_unlink=True)
+        bpy.data.meshes.remove(mesh)
+
+def heat_weights(o,rig,bones):
     bpy.ops.object.select_all(action="DESELECT")
     o.select_set(True); rig.select_set(True); bpy.context.view_layer.objects.active=rig
     for g in list(o.vertex_groups): o.vertex_groups.remove(g)
@@ -349,6 +364,12 @@ def stress(rig, items, front, level="strict",dominant_groups=None,strain=None,pe
                 passed &= q["passed"]; results.append(q)
     finally: pose_set(rig,[])
     return bool(passed),float(score),results,thresholds
+
+def check_seams(o,joined,w):
+    """The stretch test follows edges, and no edge crosses a seam."""
+    gap=joined.mismatch(w)
+    if gap>1e-6:raise FitError("Weights differ across a UV seam in "+o.name)
+    return {"split_vertices":joined.split,"max_weight_difference":gap}
 
 def transfer(body_v,body_w,v,bones,edges,height):
     kd=KDTree(len(body_v))
@@ -586,37 +607,44 @@ def solve(args,report,skip):
     if style:rig["relaxed_arms"]=style
     front=1 if notes["front_axis"]=="+Y" else -1
     align_chain_rolls(rig,notes["height"],front)
+    # Weights are solved on sv/se, where seam copies are one vertex, and
+    # expanded to the real mesh whenever Blender needs them.
+    joined=weld(v)
+    sv=joined.vertices(v)
+    se,edge_lookup=joined.edges(e)
+    if joined.split:log(f"Joining {joined.split} seam vertices for weighting")
     # Finish the native solver before allocating geometry and diffusion buffers.
     raw_heat=None
     if not style and args.method!="geometry":
         try:
             log("Generating Blender heat weights")
-            raw_heat=heat(body,rig,bones)
+            raw_heat=heat(body,rig,bones,v,t,joined)
         except Exception as exc:
             if args.method=="heat":raise FitError("Heat-only method could not solve weights") from exc
             report["warnings"].append("Heat unavailable: "+str(exc))
     log("Generating geometry and topology-smoothed skin weights")
     if style:
-        geo,mask,primary=relaxed.weights(chart,unit,style,e)
+        geo,mask,primary=relaxed.weights(joined.vertices(chart),unit,style,se)
     else:
-        geo,mask,primary=geometry_weights(v,bones,e)
+        geo,mask,primary=geometry_weights(sv,bones,se)
+    primary=joined.expand(primary)
     def candidates():
         nonlocal raw_heat
         if style:
             yield "anatomical_blend",geo
             if chosen is None:
                 # Expand the local support by one edge, then diffuse within it.
-                for start in range(0,len(e),16384):
-                    a,b=e[start:start+16384].T
+                for start in range(0,len(se),16384):
+                    a,b=se[start:start+16384].T
                     np.logical_or.at(mask,a,geo[b]>0)
                     np.logical_or.at(mask,b,geo[a]>0)
-                for step,result in smooth_series(geo,e,mask,geo,(3,9,18)):
+                for step,result in smooth_series(geo,se,mask,geo,(3,9,18)):
                     yield "repair_"+str(step),result
             return
         seed,base="geometry",geo
         if raw_heat is not None:
             base=np.empty_like(raw_heat)
-            for first in range(0,len(v),8192):
+            for first in range(0,len(sv),8192):
                 sl=slice(first,first+8192)
                 base[sl]=sanitize(raw_heat[sl],geo[sl],mask[sl])
             raw_heat=None
@@ -626,12 +654,12 @@ def solve(args,report,skip):
             yield seed,base
             if args.method!="heat":
                 hybrid=np.empty_like(geo)
-                for start in range(0,len(v),8192):
+                for start in range(0,len(sv),8192):
                     sl=slice(start,start+8192)
                     hybrid[sl]=sanitize(.65*base[sl]+.35*geo[sl],geo[sl],mask[sl])
                 yield "hybrid",hybrid
                 del hybrid
-        for step,result in smooth_series(base,e,mask,geo):
+        for step,result in smooth_series(base,se,mask,geo):
             yield seed+"_smooth_"+str(step),result
     chosen=None
     report["candidates"]={}
@@ -640,11 +668,11 @@ def solve(args,report,skip):
         q=verify(w,mask)
         if any(q[k] for k in ("nonfinite","unweighted","bad_sums","negative","excess_influences","outside_local_mask")):
             report["candidates"][name]={"passed":False,"weights":q}; continue
-        bind(body,rig,bones,w)
+        bind(body,rig,bones,joined.expand(w))
         strain=np.zeros(len(v),np.float32)
-        ok,score,records,thresholds=stress(rig,[(body,data[body])],front,args.validation,w.astype(np.float32,copy=False).argmax(1) if len(bones)>21 else None,strain)
+        ok,score,records,thresholds=stress(rig,[(body,data[body])],front,args.validation,joined.expand(w.astype(np.float32,copy=False).argmax(1)) if len(bones)>21 else None,strain)
         report["candidates"][name]={"passed":ok,"score":score,"weights":q,"poses":records}
-        if ok and (chosen is None or score<chosen[0]): chosen=(score,name,w,strain)
+        if ok and (chosen is None or score<chosen[0]): chosen=(score,name,w,joined.peak(strain))
     report["thresholds"]=thresholds if "thresholds" in locals() else {}
     if chosen is None:
         failed=[p for c in report["candidates"].values() for p in c.get("poses",[]) if not p.get("passed")]
@@ -661,17 +689,17 @@ def solve(args,report,skip):
     if args.method=="auto" and not getattr(args,"skip_refinement",False) and previous["peak"]>1.6:
         log("Refining high-strain joints")
         if style:
-            for start in range(0,len(e),16384):
-                a,b=e[start:start+16384].T
+            for start in range(0,len(se),16384):
+                a,b=se[start:start+16384].T
                 np.logical_or.at(mask,a,w[b]>0)
                 np.logical_or.at(mask,b,w[a]>0)
-        trial=refine.proposal(v,e,w,mask,strain)
+        trial=refine.proposal(sv,se,w,mask,strain)
         original=name
         for attempt in range(2):
             label="strain_refinement" if attempt==0 else "protected_refinement"
             check=verify(trial,mask)
             if not all(check[k]==0 for k in ("nonfinite","unweighted","bad_sums","negative","excess_influences","outside_local_mask")):break
-            bind(body,rig,bones,trial)
+            bind(body,rig,bones,joined.expand(trial))
             peaks=np.zeros(len(e),np.float32)
             passed,new_score,poses_checked,_=stress(rig,[(body,data[body])],front,args.validation,peaks=peaks)
             report["candidates"][label]=dict(passed=passed,score=new_score,weights=check,poses=poses_checked)
@@ -680,15 +708,17 @@ def solve(args,report,skip):
             accepted=(new_score<baseline_score and current["peak"]<=previous["peak"] and
                       current["p99"]<=previous["p99"]*1.01 and current["collapse"]<=previous["collapse"]+.0001)
             report["refinement"]=dict(accepted=bool(accepted),base=original,candidate=label,before=previous,trial=current,
-                  changed=int(np.count_nonzero(np.max(abs(w-trial),axis=1)>1e-6)))
+                  changed=int(np.count_nonzero(joined.expand(np.max(abs(w-trial),axis=1))>1e-6)))
             if accepted:
                 name=label
                 w=trial
                 break
             if attempt or current["peak"]<=previous["peak"]:break
-            trial=refine.protect(w,trial,e,peaks,previous["peak"])
+            trial=refine.protect(w,trial,se,edge_peak(peaks,edge_lookup,len(se)),previous["peak"])
         del trial
     report["selected_method"]=name
+    w=joined.expand(w);mask=joined.expand(mask)
+    report["seams"]={body.name:check_seams(body,joined,w)}
     bind(body,rig,bones,w)
     report["weight_checks"]={body.name:verify(w,mask)}
     digit_regions=np.array([b.region for b in bones])
@@ -708,7 +738,10 @@ def solve(args,report,skip):
         if o==body: continue
         ov,oe,_=data[o]
         log("Transferring weights to "+o.name)
-        ow,om=transfer(v,w,ov,bones,oe,notes["height"])
+        part=weld(ov)
+        ow,om=transfer(sv,joined.vertices(w),part.vertices(ov),bones,part.edges(oe)[0],notes["height"])
+        ow=part.expand(ow);om=part.expand(om)
+        report["seams"][o.name]=check_seams(o,part,ow)
         q=verify(ow,om)
         report["weight_checks"][o.name]=q
         if any(q[k] for k in ("nonfinite","unweighted","bad_sums","negative","excess_influences","outside_local_mask")): raise FitError("Weight validation failed: "+o.name)
@@ -720,7 +753,7 @@ def solve(args,report,skip):
     report["final_pose_tests"]=records; report["final_score"]=score
     if not ok: raise FitError("Final deformation validation failed")
     log("Auditing posed cross-region overlaps")
-    report["overlap_audit"]=audit(rig,body,v,t,primary,bones,front,pose_set,poses,evaluated,args.collision)
+    report["overlap_audit"]=audit(rig,body,v,joined.triangles(t),primary,bones,front,pose_set,poses,evaluated,args.collision)
     if not report["overlap_audit"]["passed"]:raise FitError("Strict cross-region overlap audit failed")
     stage=args.output/".staging"; stage.mkdir()
     try:
@@ -781,6 +814,9 @@ def main():
             "limits":["Finger articulation requires separated digit contours. No jaw, eye or twist bones.",
                       "Numeric deformation checks are not anatomical certification.",
                       "Limited cross-region overlap audit; full self-intersection and cloth penetration are not verified."]}
+    report["blender_version"]=bpy.app.version_string
+    if bpy.app.version[:2]!=TESTED_BLENDER:
+        report["warnings"].append("Tested with Blender %d.%d only; this job used "%TESTED_BLENDER+bpy.app.version_string)
     report["blender_threads"]=int(sys.argv[sys.argv.index("-t")+1]) if "-t" in sys.argv else None
     start=time.monotonic()
     try: run(args,report)
