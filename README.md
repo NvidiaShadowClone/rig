@@ -101,6 +101,18 @@ py -3 autorig.py C:\Characters --timeout 120
 
 `--rig controls` is the default. `--rig deform` skips the native control layer, leaving a deform-only armature. Marker files apply to exactly one model. Folder processing is non-recursive and does not change inputs. Every job gets a unique directory. A Blender run that exceeds `--timeout` minutes (default 60, 0 for no limit) is stopped and reported as a failure. The CLI returns nonzero if any input is rejected.
 
+## Twist bones
+
+```powershell
+py -3 autorig.py examples\mannequin_T.glb --twist --output .\output
+```
+
+`--twist` is off by default and available only on the command line. It adds one deform bone to each upper arm, forearm, thigh and shin of a new skeleton (`upper_arm_twist.L`, `forearm_twist.L` and so on), giving 29 deform bones, or 59 with fingers. Each is a child of its limb bone. It takes part of that bone's weight along a smooth gradient, with at most four influences per vertex. Rest and bend poses keep the same shape. Existing skeletons that are preserved do not get twist bones.
+
+In `character.blend`, constraints turn each forearm and shin twist bone by half of the hand or foot turn. Upper arm and thigh twist bones give back half of their limb's own turn. FBX and GLB contain the bones and weights but no constraints, so the game engine must drive the bones. `twist` in `report.json` lists each bone, its source and its factor. Turns beyond 180 degrees flip direction.
+
+In a NumPy skinning test on a straight tube with a 90 degree turn, twist bones keep a larger minimum radius at the wrist and at the shoulder. `tests/blender_twist_bones.py` covers the constraints and exports in Blender.
+
 ## Automatic release gate for new skeletons
 
 1. Import and bake transforms, identify the body, normalize supported axis-aligned orientations and sample the surface.
@@ -130,7 +142,7 @@ Importers split vertices along UV and hard-normal seams. Weights are solved on a
 
 This remains an alpha build, not a universal human-rigging guarantee. It uses deterministic geometry and Blender solvers, not a pretrained anatomy model. Use identifiable, near-symmetric upright T-pose or moderate A-pose characters, separate legs and arms, recognizable feet and sufficiently closed surfaces. Auto orientation handles signed 90-degree axis permutations and front-heading correction, not arbitrary slanted or seated poses. Separated visible digits are required for automatic finger articulation. New skeleton fitting does not support shape keys or live modifiers. Existing skinned characters use the preservation path described above. Maximum 300,000 input vertices across meshes. Separate nearby layers can be weighted, but material conversions and cloth interactions are not guaranteed.
 
-The release does not include facial bones, twist chains, corrective shapes, muscle deformation, a full collision solver, or engine-specific retarget mapping. Limb and knuckle placement is heuristic. Check your own production characters before deployment. A PASS indicates the measured checks passed, not that all animation poses or every anatomy are correct. Automatic mode can reject unsuitable inputs; no silent acceptance of failed checks.
+The release does not include facial bones, multi-bone twist chains, corrective shapes, muscle deformation, a full collision solver, or engine-specific retarget mapping. Limb and knuckle placement is heuristic. Check your own production characters before deployment. A PASS indicates the measured checks passed, not that all animation poses or every anatomy are correct. Automatic mode can reject unsuitable inputs; no silent acceptance of failed checks.
 
 ## Developer tests and samples
 
@@ -142,7 +154,7 @@ py -3 tests\run_regression.py --quick --output .\regression
 blender --background --python-exit-code 1 --python tests\test_snap.py -- path\to\character.blend
 ```
 
-Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` runs inside Blender.
+Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py`, `test_twist_bones.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` runs inside Blender.
 
 ### Measured 0.3.0 release results
 
