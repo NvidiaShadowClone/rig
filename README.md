@@ -45,14 +45,14 @@ For the lightest export when working inside Blender, select BLEND alone. You can
 
 AutoRig accepts FBX, GLB, GLTF, OBJ, STL, PLY, USD (`.usd`, `.usda`, `.usdc`, `.usdz`), VRM and BLEND. Sources are only read.
 
-**PLY, USD, VRM and BLEND input is new and has not been run in Blender yet.** Check the size, pose and animation speed of the result.
+PLY, USD, VRM and BLEND input is new. Check the size, pose and animation speed of the result.
 
 - **PLY** needs faces; point clouds are rejected. PLY stores no units or up axis.
 - **USD** units are converted to metres, and a rigged file keeps its own frame rate. The file is rejected if Blender cannot read these values. Cameras, lights and curves are ignored. A file with a skeleton follows the existing-skeleton route.
 - **VRM** is read as GLB, so a rigged VRM follows the same route as a rigged GLB. Expressions, spring bones, toon materials and licence terms are not carried into the exports.
 - **BLEND** uses the visible meshes of the active scene and does not run scripts in the file. The scene unit scale is applied. Visible curves, text, metaballs and instances are left out, and the report names them. Apply modifiers and shape keys first. A BLEND file with a skeleton is rejected; export it from Blender as FBX or GLB to keep its rig. When a folder is added, a BLEND file beside another model of the same name is skipped; add it directly to use it.
 
-`tests/test_more_inputs.py` needs only Python. `tests/blender_more_inputs.py` writes and imports a small file of each new type inside Blender; it has not been run yet.
+`tests/test_more_inputs.py` needs only Python. `tests/blender_more_inputs.py` writes and imports a small file of each new type inside Blender.
 
 ## Rigging and animation support
 
