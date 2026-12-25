@@ -127,5 +127,22 @@ class MannequinTests(unittest.TestCase):
         self.assertLess(widest_crack(posed, self.origin), 1e-9)
 
 
+class CommandTests(unittest.TestCase):
+    def test_off_by_default(self):
+        args = ("blender", "a.glb", "out", ["glb"])
+        self.assertNotIn("--twist", autorig.command(*args))
+        self.assertEqual(autorig.command(*args) + ["--twist"], autorig.command(*args, twist=True))
+
+    def test_option_reaches_the_job(self):
+        with tempfile.TemporaryDirectory() as d:
+            exe, model = Path(d) / "blender.exe", Path(d) / "a.glb"
+            exe.touch(); model.touch()
+            for extra in ([], ["--twist"]):
+                argv = ["autorig.py", str(model), "--blender", str(exe), "--output", d] + extra
+                with patch.object(sys, "argv", argv), patch.object(autorig, "run_job", return_value=(d, {"status": "PASS"})) as job:
+                    self.assertEqual(autorig.main(), 0)
+                self.assertEqual(job.call_args.kwargs["twist"], bool(extra))
+
+
 if __name__ == "__main__":
     unittest.main()
