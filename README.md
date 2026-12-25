@@ -139,6 +139,7 @@ The release does not include facial bones, twist chains, corrective shapes, musc
 ```powershell
 py -3 tests\run_regression.py --output .\regression
 py -3 tests\run_regression.py --quick --output .\regression
+py -3 tests\run_regression.py --only T fingers --output .\regression
 blender --background --python-exit-code 1 --python tests\blender_snap.py -- path\to\character.blend
 ```
 
