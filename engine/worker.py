@@ -13,7 +13,7 @@ from markers import load as load_markers, from_bones as marker_points, construct
 from controls import build_controls, validate_controls, CONTROL_NAMES, align_chain_rolls
 from weights import geometry_weights, sanitize, verify, normalize, smooth_series
 
-import relaxed,adaptive,refine
+import relaxed,adaptive,refine,parts
 from surface import measures
 from seams import weld, edge_peak
 VERSION="0.7.0"
@@ -27,7 +27,7 @@ def read_mesh(obj):
     t=np.empty(len(mesh.loop_triangles)*3,dtype=np.int32); mesh.loop_triangles.foreach_get("vertices",t)
     return a.reshape(-1,3).astype(float),e.reshape(-1,2),t.reshape(-1,3)
 
-def import_model(path):
+def import_model(path,choose=None):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     ext=path.suffix.lower()
     if ext in (".glb",".gltf"): bpy.ops.import_scene.gltf(filepath=str(path))
@@ -39,6 +39,7 @@ def import_model(path):
         return None
     meshes=[o for o in bpy.context.scene.objects if o.type=="MESH" and len(o.data.vertices)]
     if not meshes: raise FitError("No valid meshes in input")
+    if choose:meshes=choose(meshes)
     if sum(len(o.data.vertices) for o in meshes)>300000:
         raise FitError("Vertex limit for this release is 300,000 across input meshes")
     # Bake existing object transforms into new mesh data, not the original file.
@@ -386,6 +387,20 @@ def transfer(body_v,body_w,v,bones,edges,height):
     g,mask,_=geometry_weights(v,bones,edges,height=height)
     return sanitize(raw,g,mask),mask
 
+def check_rigid(rig,items,front,height):
+    """A rigid object must follow its bone exactly in every test pose."""
+    worst={o.name:0. for o,_,_ in items}
+    try:
+        for _,changes in [("rest",[])]+poses(front,rig):
+            pose_set(rig,changes)
+            for o,rest,bone in items:
+                p=rig.pose.bones[bone]
+                worst[o.name]=max(worst[o.name],parts.deviation(rest,evaluated(o),np.array(p.matrix@p.bone.matrix_local.inverted())))
+    finally:pose_set(rig,[])
+    for o,rest,_ in items:
+        if not worst[o.name]<=1e-4*max(height,float(np.abs(rest).max())):raise FitError("Rigid object changed shape: "+o.name)
+    return worst
+
 def export_files(rig,meshes,stage,formats,save_blend=True):
     bpy.ops.object.select_all(action="DESELECT")
     for o in [rig]+meshes:o.select_set(True)
@@ -435,7 +450,7 @@ def dense_rows(snapshot,rows,width):
     np.add.at(result,(np.arange(len(rows))[:,None],ids[rows]),values[rows])
     return result
 
-def verify_exports(stage,formats,bones,snapshot,height,controlled=False,front=-1,level="strict"):
+def verify_exports(stage,formats,bones,snapshot,height,controlled=False,front=-1,level="strict",rigid=()):
     results=[]
     expected={b.name:b.parent for b in bones}
     source_v,source_w=snapshot
@@ -482,6 +497,7 @@ def verify_exports(stage,formats,bones,snapshot,height,controlled=False,front=-1
                 weights=[g.weight for g in v.groups if g.group in bonegroups and g.weight>0]
                 if not 1<=len(weights)<=4 or not all(math.isfinite(w) for w in weights) or abs(sum(weights)-1)>1e-3:
                     raise FitError("Reimport: invalid weight sum or influence count in "+f)
+                if len(weights)>1 and o.name in rigid:raise FitError("Reimport: rigid object has several influences in "+f)
                 count+=1
         if count<100: raise FitError("Reimport: no usable skinned mesh in "+f)
         iv,iw=vertex_snapshot(imported,bones)
@@ -506,7 +522,7 @@ def verify_exports(stage,formats,bones,snapshot,height,controlled=False,front=-1
                         "max_bone_head_deviation":head_deviation,"max_sample_position_deviation":max_pos,
                         "max_sample_weight_l1_deviation":max_l1,"status":"PASS"}
         if controlled and f=="blend":
-            control_test=validate_controls(arm,[(o,read_mesh(o)) for o in imported],height,front,level)
+            control_test=validate_controls(arm,[(o,read_mesh(o)) for o in imported if o.name not in rigid],height,front,level)
             if not control_test["passed"]:raise FitError("Reimport: animation control behavior changed")
             record["control_roundtrip"]=control_test
         results.append(record)
@@ -544,11 +560,19 @@ def solve(args,report,skip):
     from preserve import digest
     if args.input.suffix.lower() in ('.fbx','.glb') and args.input.suffix.lower()[1:] in args.formats:
         args.original_hash=digest(args.input)
-    meshes=import_model(args.input)
+    rigid={}
+    def choose(found):
+        treat,skipped=parts.resolve([o.name for o in found],args.rigid,args.ignore)
+        rigid.update((o,treat[o.name]) for o in found if o.name in treat)
+        report["ignored_objects"]=skipped
+        return [o for o in found if o.name not in skipped]
+    meshes=import_model(args.input,choose if args.rigid or args.ignore else None)
     if meshes is None:
+        if args.rigid or args.ignore:raise parts.PartError("This file already has a skeleton, which is preserved. Remove --rigid and --ignore.")
         from preserve import preserve
         return preserve(args,report)
-    body,data=select_body(meshes)
+    body,data=select_body([o for o in meshes if o not in rigid])
+    data.update((o,read_mesh(o)) for o in rigid)
     v,e,t=data[body]
     report["body_mesh"]=body.name
     report["mesh_stats"]=[{"name":o.name,"vertices":len(data[o][0]),"triangles":len(data[o][2])} for o in meshes]
@@ -603,6 +627,8 @@ def solve(args,report,skip):
     report["skeleton"]=[{"name":b.name,"parent":b.parent,"head":b.head.tolist(),"tail":b.tail.tolist(),"region":b.region} for b in bones]
     report["skeleton_containment"]=containment
     if not report["skeleton_containment"]["passed"]: raise FitError("Bone containment check failed; mesh may be open or joints outside surface")
+    names=[b.name for b in bones]
+    rigid={o:(parts.find_bone(bone,names) if bone else None) for o,bone in rigid.items()}
     rig=create_rig(bones)
     if style:rig["relaxed_arms"]=style
     front=1 if notes["front_axis"]=="+Y" else -1
@@ -735,7 +761,7 @@ def solve(args,report,skip):
     if any(q["vertices_with_cross_digit_weights"] for q in digit_checks.values()):
         raise FitError("Cross-digit weight isolation check failed")
     for o in meshes:
-        if o==body: continue
+        if o==body or o in rigid: continue
         ov,oe,_=data[o]
         log("Transferring weights to "+o.name)
         part=weld(ov)
@@ -747,11 +773,25 @@ def solve(args,report,skip):
         if any(q[k] for k in ("nonfinite","unweighted","bad_sums","negative","excess_influences","outside_local_mask")): raise FitError("Weight validation failed: "+o.name)
         bind(o,rig,bones,ow)
         del ow,om
+    for o,bone in rigid.items():
+        near,gap=parts.nearest_bone(data[o][0],v,w,bones,notes["height"])
+        rigid[o]=bone or near
+        log("Keeping "+o.name+" rigid on "+rigid[o])
+        ow=parts.rigid_weights(len(data[o][0]),names.index(rigid[o]),len(bones))
+        report["weight_checks"][o.name]=verify(ow,ow>0,1)
+        report.setdefault("rigid_objects",[]).append({"name":o.name,"bone":rigid[o],"chosen_by":"option" if bone else "nearest body weights",
+            "vertices":len(ow),"distance_from_body":gap})
+        bind(o,rig,bones,ow)
+        del ow
+    soft=[o for o in meshes if o not in rigid]
     del chosen,w,mask
     log("Testing all bound meshes together")
-    ok,score,records,thresholds=stress(rig,[(o,data[o]) for o in meshes],front,args.validation)
+    ok,score,records,thresholds=stress(rig,[(o,data[o]) for o in soft],front,args.validation)
     report["final_pose_tests"]=records; report["final_score"]=score
     if not ok: raise FitError("Final deformation validation failed")
+    if rigid:
+        worst=check_rigid(rig,[(o,data[o][0],bone) for o,bone in rigid.items()],front,notes["height"])
+        for row in report["rigid_objects"]:row["max_posed_deviation"]=worst[row["name"]]
     log("Auditing posed cross-region overlaps")
     report["overlap_audit"]=audit(rig,body,v,joined.triangles(t),primary,bones,front,pose_set,poses,evaluated,args.collision)
     if not report["overlap_audit"]["passed"]:raise FitError("Strict cross-region overlap audit failed")
@@ -764,7 +804,7 @@ def solve(args,report,skip):
             log("Building native IK/FK controls and calibrating poles")
             report["control_calibration"]=build_controls(rig,notes["height"],front,meshes)
             log("Testing IK reaches, FK switches and bind-pose preservation")
-            report["control_validation"]=validate_controls(rig,[(o,data[o]) for o in meshes],notes["height"],front,args.validation)
+            report["control_validation"]=validate_controls(rig,[(o,data[o]) for o in soft],notes["height"],front,args.validation)
             if not report["control_validation"]["passed"]:raise FitError("Animation control validation failed; rig not released")
             if "blend" in args.formats:
                 try:bpy.ops.file.pack_all()
@@ -783,7 +823,7 @@ def solve(args,report,skip):
                 bpy.ops.wm.save_as_mainfile(filepath=str(stage/"character.blend"))
                 bpy.ops.object.mode_set(mode="OBJECT")
         log("Reopening exports to verify hierarchy and weights")
-        report["export_verification"]=verify_exports(stage,args.formats,bones,snapshot,notes["height"],args.rig=="controls",front,args.validation)
+        report["export_verification"]=verify_exports(stage,args.formats,bones,snapshot,notes["height"],args.rig=="controls",front,args.validation,{o.name for o in rigid})
         for f in args.formats: (stage/("character."+f)).replace(args.output/("character."+f))
         stage.rmdir()
     except Exception:
@@ -791,6 +831,26 @@ def solve(args,report,skip):
         for f in args.formats: (args.output/("character."+f)).unlink(missing_ok=True)
         raise
     report["status"]="PASS"; report["exports"]=["character."+f for f in args.formats]
+
+def list_parts(args):
+    """Print the objects of a file and a suggested treatment. Writes nothing."""
+    fixed={}
+    def choose(found):
+        treat,skipped=parts.resolve([o.name for o in found],args.rigid,args.ignore)
+        fixed.update(treat)
+        for o in found:
+            if o.name in skipped:log(f'PART "{o.name}" | {len(o.data.vertices)} vertices | ignored')
+        return [o for o in found if o.name not in skipped]
+    meshes=import_model(args.input,choose)
+    if meshes is None:return log("This file already has a skeleton, which is preserved. --rigid and --ignore do not apply.")
+    # A floor or banner can be larger than the body, so prefer objects whose name suggests nothing.
+    others=[o for o in meshes if o.name not in fixed]
+    body,_=select_body([o for o in others if not parts.suggest(o.name,False,0).startswith("--")] or others)
+    data={o:read_mesh(o) for o in meshes};v=data[body][0]
+    for o in meshes:
+        if o.name in fixed:text="rigid on "+(fixed[o.name] or "the nearest bone")
+        else:text=parts.suggest(o.name,o==body,0 if o==body else parts.far_fraction(data[o][0],v,np.ptp(v,axis=0).max()))
+        log(f'PART "{o.name}" | {len(o.data.vertices)} vertices | {text}')
 
 def main():
     parser=argparse.ArgumentParser()
@@ -804,8 +864,15 @@ def main():
     parser.add_argument("--collision",choices=["report","strict","off"],default="strict")
     parser.add_argument("--markers",type=Path)
     parser.add_argument("--rig",choices=["controls","deform"],default="controls")
+    parser.add_argument("--rigid",action="append",default=[])
+    parser.add_argument("--ignore",action="append",default=[])
+    parser.add_argument("--list-parts",action="store_true")
     args=parser.parse_args(sys.argv[sys.argv.index("--")+1:])
     args.input=args.input.resolve(); args.output=args.output.resolve()
+    if args.list_parts:
+        try:return list_parts(args)
+        except Exception as ex:
+            log("REJECTED: "+str(ex)); raise SystemExit(2)
     args.formats=list(dict.fromkeys(args.formats))
     args.output.mkdir(parents=True,exist_ok=True)
     if any(args.output.iterdir()): raise RuntimeError("Output job directory must be empty")
