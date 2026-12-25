@@ -126,6 +126,19 @@ Importers split vertices along UV and hard-normal seams. Weights are solved on a
 - `report.html`: offline viewer with fitted skeletal orbit, measured control and pose checks.
 - `blender.log`: local process output.
 
+## Check any rigged GLB
+
+`rig_check.py` inspects a rigged GLB or glTF file from any tool. It needs only Python, not Blender, and does not change the file.
+
+```powershell
+py -3 rig_check.py character.glb
+py -3 rig_check.py character.glb --json check.json --strict
+```
+
+It reads the container and accessors, then checks joint indices, weight sums, unweighted vertices, vertices with more than four influences, copies of one point with different weights (these tear when posed), inverse bind matrices against the node transforms, joint scale, duplicate names, unused joints, several skins and animation targets.
+
+Exit code 0 is clean, 1 means problems and 2 means the file could not be read or fully checked. Problems always fail. Warnings are legal but often cause trouble, such as duplicate names, uneven scale or a bind pose mismatch; they fail only with `--strict`. Notes never fail. Files compressed with Draco or meshopt are reported as not checkable. Buffers are read only from relative paths; nothing is downloaded. A clean result does not judge how good the skinning looks. Separate parts that merely touch can be reported as a seam.
+
 ## Scope and limits
 
 This remains an alpha build, not a universal human-rigging guarantee. It uses deterministic geometry and Blender solvers, not a pretrained anatomy model. Use identifiable, near-symmetric upright T-pose or moderate A-pose characters, separate legs and arms, recognizable feet and sufficiently closed surfaces. Auto orientation handles signed 90-degree axis permutations and front-heading correction, not arbitrary slanted or seated poses. Separated visible digits are required for automatic finger articulation. New skeleton fitting does not support shape keys or live modifiers. Existing skinned characters use the preservation path described above. Maximum 300,000 input vertices across meshes. Separate nearby layers can be weighted, but material conversions and cloth interactions are not guaranteed.
@@ -142,7 +155,7 @@ py -3 tests\run_regression.py --quick --output .\regression
 blender --background --python-exit-code 1 --python tests\test_snap.py -- path\to\character.blend
 ```
 
-Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` runs inside Blender.
+Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py` and `test_launcher.py` in `tests/`. `test_rig_check.py` needs only Python; `blender_rig_check.py` runs inside Blender. Blender bundles NumPy for the engine. `tests/test_collision.py` runs inside Blender.
 
 ### Measured 0.3.0 release results
 
