@@ -143,7 +143,7 @@ def main():
     parser.add_argument("--hands",choices=["auto","required","body"],default="auto")
     parser.add_argument("--orientation",choices=["auto","preserve"],default="auto")
     parser.add_argument("--collision",choices=["report","strict","off"],default="strict")
-    parser.add_argument("--markers",type=Path,help="Optional joint-marker JSON for exactly one input")
+    parser.add_argument("--markers",type=Path,help="Joint-marker JSON for exactly one input, or the edited joints.json of an earlier job")
     parser.add_argument("--rig",choices=["controls","deform"],default="controls")
     parser.add_argument("--edit-markers",type=Path,help="Open an interactive marker editor for one model; specify --markers for output")
     parser.add_argument("--gui",action="store_true")

@@ -87,6 +87,17 @@ There are 24 body landmarks: pelvis, waist, chest, neck base, head base, head to
 
 Surface midpoint placement is a starting estimate, not a guaranteed internal anatomical joint. The native editor's registration and JSON generation were tested headlessly; interactive viewport clicks, manual dragging and actual Windows display need local testing.
 
+## Fix one joint and run again
+
+Every finished job, and every rejected job that got as far as a fitted skeleton, contains `joints.json`: the 24 body landmarks in the coordinates of your imported model (Blender axes, Z up), next to a copy of the values that were written. To correct a joint:
+
+1. Open `joints.json` in a text editor and change that joint's three numbers under `landmarks`. Leave `written` alone.
+2. Run the same model again with `--markers path\to\joints.json`, or choose the file with **Load marker file** in the advanced window.
+
+Only joints that differ from `written` count as edited. Unedited joints further down the same arm or leg move by the same offset: an elbow takes its wrist and palm along, a hip takes the knee, ankle, ball and toe. The other side and the torso never move. Set `"carry": false` in the file to move only what you edited. `report.json` lists every edited and carried joint with its offset under `joint_corrections`.
+
+The corrected skeleton goes through the usual anatomy, containment, deformation and export checks and can still be rejected. The new job writes its own `joints.json`, so corrections can be repeated. The file is tied to the exact input model by its SHA-256. It does not hold finger joints; those are detected again. No file is written for models that already have a skeleton. Marker files without a `written` section work as described above.
+
 ## CLI
 
 ```powershell
@@ -122,6 +133,7 @@ Importers split vertices along UV and hard-normal seams. Weights are solved on a
 
 - `character.blend`: native Blender control rig and skin weights (or deform-only if chosen).
 - `character.fbx` and `character.glb`: deform skeleton and skin weights.
+- `joints.json`: fitted body joints, editable for a corrected second run.
 - `report.json`: skeleton, landmark use, containment, pose tests, pole calibration, control validation, overlap audit and round-trip verification.
 - `report.html`: offline viewer with fitted skeletal orbit, measured control and pose checks.
 - `blender.log`: local process output.
@@ -142,7 +154,7 @@ py -3 tests\run_regression.py --quick --output .\regression
 blender --background --python-exit-code 1 --python tests\test_snap.py -- path\to\character.blend
 ```
 
-Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` runs inside Blender.
+Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py`, `test_joint_corrections.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` and `tests/blender_joint_corrections.py` run inside Blender.
 
 ### Measured 0.3.0 release results
 
