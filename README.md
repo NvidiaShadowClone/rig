@@ -6,7 +6,7 @@ Offline humanoid rigging with automatic skeleton fitting, skin weighting, animat
 
 1. Extract the entire ZIP to a writable folder. Install Blender 4.3.2 and Python 3.10 or later with Tkinter. Neither program is bundled.
 2. On Windows double-click Launch_AutoRig.bat. You can also drop models on the BAT file. On macOS or Linux run python3 autorig.py --gui from the extracted folder.
-3. Choose **Add characters** or **Add folder**. A folder adds the supported models directly inside it. If prompted, select your Blender executable.
+3. Choose **Add characters** or **Add folder**. A folder adds the supported models directly inside it, except a BLEND file that sits beside another model of the same name. If prompted, select your Blender executable.
 4. Click **Export rigs**. The default settings write BLEND, FBX and GLB to separate job folders in output. Change folder and format selections are saved in preferences.json when writable. Source files are left alone.
 5. Select a ready row and use **Open in Blender**, **Open folder**, **Report** or **Save ZIP**. Once every row is ready, **Save all as ZIP** collects every character. ZIPs contain the exports only. Keep external textures with the original model when needed.
 
@@ -40,6 +40,19 @@ Linux and Blender 4.3.2. All four supplied models and the finger mannequin expor
 The default is automatic. Jobs run one at a time. At each launch AutoRig checks available CPU resources and free memory where supported, limits Blender to 1–4 worker threads, and restricts nested numerical libraries to one thread. For a fixed single worker use `--threads 1`. The value 0 restores automatic selection. The job report records the Blender thread setting. These are CPU settings, not a hard limit on Blender memory.
 
 For the lightest export when working inside Blender, select BLEND alone. You can select the other formats later and use **Run again**. Keep strict checks enabled. Leave room for the output files and an additional copy when saving a ZIP. The automated checks cover finite poses. Very large textures, many animation frames, or dense geometry can still exhaust available memory. See PERFORMANCE.md for measurements and scope.
+
+## Input files
+
+AutoRig accepts FBX, GLB, GLTF, OBJ, STL, PLY, USD (`.usd`, `.usda`, `.usdc`, `.usdz`), VRM and BLEND. Sources are only read.
+
+PLY, USD, VRM and BLEND input is new. Check the size, pose and animation speed of the result.
+
+- **PLY** needs faces; point clouds are rejected. PLY stores no units or up axis.
+- **USD** units are converted to metres, and a rigged file keeps its own frame rate. The file is rejected if Blender cannot read these values. Cameras, lights and curves are ignored. A file with a skeleton follows the existing-skeleton route.
+- **VRM** is read as GLB, so a rigged VRM follows the same route as a rigged GLB. Expressions, spring bones, toon materials and licence terms are not carried into the exports.
+- **BLEND** uses the visible meshes of the active scene and does not run scripts in the file. The scene unit scale is applied. Visible curves, text, metaballs and instances are left out, and the report names them. Apply modifiers and shape keys first. A BLEND file with a skeleton is rejected; export it from Blender as FBX or GLB to keep its rig. When a folder is added, a BLEND file beside another model of the same name is skipped; add it directly to use it.
+
+`tests/test_more_inputs.py` needs only Python. `tests/blender_more_inputs.py` writes and imports a small file of each new type inside Blender.
 
 ## Rigging and animation support
 
@@ -97,9 +110,22 @@ py -3 autorig.py examples\mannequin_T.glb --markers .\my-markers.json --output .
 py -3 autorig.py C:\Characters --formats blend fbx glb --threads 0 --rig controls
 py -3 autorig.py C:\Characters --formats fbx glb --rig deform
 py -3 autorig.py C:\Characters --timeout 120
+py -3 autorig.py C:\Characters --formats blend fbx --names unreal
 ```
 
 `--rig controls` is the default. `--rig deform` skips the native control layer, leaving a deform-only armature. Marker files apply to exactly one model. Folder processing is non-recursive and does not change inputs. Every job gets a unique directory. A Blender run that exceeds `--timeout` minutes (default 60, 0 for no limit) is stopped and reported as a failure. The CLI returns nonzero if any input is rejected.
+
+### Engine bone names
+
+`--names` renames the deform bones and vertex groups in the exported FBX and GLB. The choices are `autorig` (default, native names), `mixamo`, `unreal`, `unity`, `vrm` and `godot`. BLEND always keeps the native names because its controls depend on them. `report.json` records the scheme and the name used for each bone in `bone_names`.
+
+- Only names change. No joints are added, and bone axes and rest poses stay the same. The rig has two spine bones and one neck bone, so it is not the Unreal 5 mannequin skeleton. Expect to retarget animations.
+- The Mixamo chain normally has `Spine2`; this output stops at `Spine1`, and the shoulders hang from it. Retarget Mixamo clips instead of applying them by bone name.
+- A mesh with the same name as an engine bone, such as `Head`, is exported as `Head_mesh`, because Unity can confuse the two. The job prints a note and `report.json` lists it in `renamed_objects`. BLEND keeps the original name.
+- `vrm` writes VRM 1.0 bone names into the GLB. It does not make a `.vrm` file, which also needs humanoid metadata.
+- `ThumbProximal` is the first thumb joint in Unity but the second in VRM 1.0 and Godot, so the tables differ.
+- A model that already has a skeleton keeps its own bone names. The job prints a note and the report shows the scheme as `source`.
+- Import into the engines has not been tested. Check the humanoid mapping after importing. The Mixamo and Unreal names come from third-party listings, not from Adobe or Epic documentation.
 
 ## Automatic release gate for new skeletons
 
@@ -139,10 +165,13 @@ The release does not include facial bones, twist chains, corrective shapes, musc
 ```powershell
 py -3 tests\run_regression.py --output .\regression
 py -3 tests\run_regression.py --quick --output .\regression
-blender --background --python-exit-code 1 --python tests\test_snap.py -- path\to\character.blend
+py -3 tests\run_regression.py --only T fingers --output .\regression
+blender --background --python-exit-code 1 --python tests\blender_snap.py -- path\to\character.blend
 ```
 
-Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` runs inside Blender.
+Files named `tests/test_*.py` need only Python and NumPy: `py -3 -m unittest discover -s tests`. Files named `tests/blender_*.py` run inside Blender: `blender --background --python-exit-code 1 --python tests\blender_collision.py`.
+
+GitHub Actions runs both kinds on every pull request, rigs the sample characters in Blender 4.3.2 on Linux and one on Windows, and keeps the exported files for 14 days. It also tries newer Blender releases without failing the run.
 
 ### Measured 0.3.0 release results
 

@@ -13,9 +13,10 @@ from markers import load as load_markers, from_bones as marker_points, construct
 from controls import build_controls, validate_controls, CONTROL_NAMES, align_chain_rolls
 from weights import geometry_weights, sanitize, verify, normalize, smooth_series
 
-import relaxed,adaptive,refine
+import relaxed,adaptive,refine,loaders
 from surface import measures
 from seams import weld, edge_peak
+import naming
 VERSION="0.7.0"
 TESTED_BLENDER=(4,3)
 def log(msg): print("AUTORIG | "+msg,flush=True)
@@ -27,14 +28,17 @@ def read_mesh(obj):
     t=np.empty(len(mesh.loop_triangles)*3,dtype=np.int32); mesh.loop_triangles.foreach_get("vertices",t)
     return a.reshape(-1,3).astype(float),e.reshape(-1,2),t.reshape(-1,3)
 
-def import_model(path):
+def import_model(path,warnings=None):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     ext=path.suffix.lower()
     if ext in (".glb",".gltf"): bpy.ops.import_scene.gltf(filepath=str(path))
     elif ext==".fbx": bpy.ops.import_scene.fbx(filepath=str(path),use_anim=True,use_image_search=False)
     elif ext==".obj": bpy.ops.wm.obj_import(filepath=str(path))
     elif ext==".stl": bpy.ops.wm.stl_import(filepath=str(path))
-    else: raise FitError("Supported inputs: OBJ, FBX, GLB, GLTF, STL")
+    else:
+        found=loaders.load(path)
+        # A repair can import the same file again.
+        if warnings is not None: warnings.extend(w for w in found if w not in warnings)
     if any(o.type=="ARMATURE" for o in bpy.context.scene.objects):
         return None
     meshes=[o for o in bpy.context.scene.objects if o.type=="MESH" and len(o.data.vertices)]
@@ -48,7 +52,7 @@ def import_model(path):
         mw=o.matrix_world.copy()
         if o.data.users>1:o.data=o.data.copy()
         o.data.transform(mw)
-        o.parent=None; o.matrix_world=Matrix.Identity(4)
+        o.parent=None; o.constraints.clear(); o.matrix_world=Matrix.Identity(4)
         o.animation_data_clear()
         o.data.update()
         for g in list(o.vertex_groups): o.vertex_groups.remove(g)
@@ -386,7 +390,7 @@ def transfer(body_v,body_w,v,bones,edges,height):
     g,mask,_=geometry_weights(v,bones,edges,height=height)
     return sanitize(raw,g,mask),mask
 
-def export_files(rig,meshes,stage,formats,save_blend=True):
+def export_files(rig,meshes,stage,formats,save_blend=True,names={}):
     bpy.ops.object.select_all(action="DESELECT")
     for o in [rig]+meshes:o.select_set(True)
     bpy.context.view_layer.objects.active=rig
@@ -394,15 +398,19 @@ def export_files(rig,meshes,stage,formats,save_blend=True):
         try: bpy.ops.file.pack_all()
         except RuntimeError: pass
         bpy.ops.wm.save_as_mainfile(filepath=str(stage/"character.blend"))
-    if "fbx" in formats:
-        bpy.ops.export_scene.fbx(filepath=str(stage/"character.fbx"),use_selection=True,add_leaf_bones=False,
-            bake_anim=False,path_mode="COPY",embed_textures=True,object_types={"MESH","ARMATURE"})
-    if "glb" in formats:
-        bpy.ops.export_scene.gltf(filepath=str(stage/"character.glb"),export_format="GLB",use_selection=True,export_animations=False)
+    # The .blend keeps the native names because its controls depend on them.
+    with naming.renamed(rig,meshes,names) as objects:
+        bpy.context.view_layer.update()
+        if "fbx" in formats:
+            bpy.ops.export_scene.fbx(filepath=str(stage/"character.fbx"),use_selection=True,add_leaf_bones=False,
+                bake_anim=False,path_mode="COPY",embed_textures=True,object_types={"MESH","ARMATURE"})
+        if "glb" in formats:
+            bpy.ops.export_scene.gltf(filepath=str(stage/"character.glb"),export_format="GLB",use_selection=True,export_animations=False)
     for f in formats:
         p=stage/("character."+f)
         if f=="blend" and not save_blend:continue
         if not p.exists() or p.stat().st_size==0: raise RuntimeError("Export missing: "+f)
+    return objects
 
 def vertex_snapshot(objects,bones):
     byname={b.name:i for i,b in enumerate(bones)}
@@ -435,14 +443,16 @@ def dense_rows(snapshot,rows,width):
     np.add.at(result,(np.arange(len(rows))[:,None],ids[rows]),values[rows])
     return result
 
-def verify_exports(stage,formats,bones,snapshot,height,controlled=False,front=-1,level="strict"):
+def verify_exports(stage,formats,bones,snapshot,height,controlled=False,front=-1,level="strict",names={}):
     results=[]
-    expected={b.name:b.parent for b in bones}
+    native=bones
     source_v,source_w=snapshot
     kd=KDTree(len(source_v))
     for i,p in enumerate(source_v):kd.insert(p,i)
     kd.balance()
     for f in formats:
+        bones=native if f=="blend" else naming.rename_bones(native,names)
+        expected={b.name:b.parent for b in bones}
         path=stage/("character."+f)
         bpy.ops.wm.read_factory_settings(use_empty=True)
         if f=="blend": bpy.ops.wm.open_mainfile(filepath=str(path),load_ui=False)
@@ -544,9 +554,12 @@ def solve(args,report,skip):
     from preserve import digest
     if args.input.suffix.lower() in ('.fbx','.glb') and args.input.suffix.lower()[1:] in args.formats:
         args.original_hash=digest(args.input)
-    meshes=import_model(args.input)
+    meshes=import_model(args.input,report["warnings"])
     if meshes is None:
         from preserve import preserve
+        report["bone_names"]={"scheme":"source","requested":args.names}
+        if args.names!="autorig":
+            report["warnings"].append("Existing skeleton preserved. Its bones keep their own names; "+args.names+" names were not applied.")
         return preserve(args,report)
     body,data=select_body(meshes)
     v,e,t=data[body]
@@ -759,7 +772,8 @@ def solve(args,report,skip):
     try:
         log("Exporting deform-only interchange files")
         snapshot=vertex_snapshot(meshes,bones)
-        export_files(rig,meshes,stage,args.formats,save_blend=args.rig=="deform")
+        names=naming.names(args.names)
+        objects=export_files(rig,meshes,stage,args.formats,save_blend=args.rig=="deform",names=names)
         if args.rig=="controls":
             log("Building native IK/FK controls and calibrating poles")
             report["control_calibration"]=build_controls(rig,notes["height"],front,meshes)
@@ -783,13 +797,20 @@ def solve(args,report,skip):
                 bpy.ops.wm.save_as_mainfile(filepath=str(stage/"character.blend"))
                 bpy.ops.object.mode_set(mode="OBJECT")
         log("Reopening exports to verify hierarchy and weights")
-        report["export_verification"]=verify_exports(stage,args.formats,bones,snapshot,notes["height"],args.rig=="controls",front,args.validation)
+        report["export_verification"]=verify_exports(stage,args.formats,bones,snapshot,notes["height"],args.rig=="controls",front,args.validation,names)
         for f in args.formats: (stage/("character."+f)).replace(args.output/("character."+f))
         stage.rmdir()
     except Exception:
         shutil.rmtree(stage,ignore_errors=True)
         for f in args.formats: (args.output/("character."+f)).unlink(missing_ok=True)
         raise
+    if args.names!="autorig":
+        files=["character."+f for f in args.formats if f!="blend"]
+        report["bone_names"].update(files=files,map={b.name:names.get(b.name,b.name) for b in bones})
+        if not files:report["warnings"].append("BLEND keeps the native bone names; add FBX or GLB to export "+args.names+" names.")
+        elif objects:
+            report["bone_names"]["renamed_objects"]=objects
+            report["warnings"].append("Objects named like a bone were renamed in FBX and GLB: "+", ".join(a+" to "+b for a,b in objects.items())+".")
     report["status"]="PASS"; report["exports"]=["character."+f for f in args.formats]
 
 def main():
@@ -804,13 +825,14 @@ def main():
     parser.add_argument("--collision",choices=["report","strict","off"],default="strict")
     parser.add_argument("--markers",type=Path)
     parser.add_argument("--rig",choices=["controls","deform"],default="controls")
+    parser.add_argument("--names",choices=naming.SCHEMES,default="autorig")
     args=parser.parse_args(sys.argv[sys.argv.index("--")+1:])
     args.input=args.input.resolve(); args.output=args.output.resolve()
     args.formats=list(dict.fromkeys(args.formats))
     args.output.mkdir(parents=True,exist_ok=True)
     if any(args.output.iterdir()): raise RuntimeError("Output job directory must be empty")
     report={"version":VERSION,"input":str(args.input),"status":"FAIL","warnings":[],
-            "validation_profile":args.validation,"exports":[],
+            "validation_profile":args.validation,"exports":[],"bone_names":{"scheme":args.names},
             "limits":["Finger articulation requires separated digit contours. No jaw, eye or twist bones.",
                       "Numeric deformation checks are not anatomical certification.",
                       "Limited cross-region overlap audit; full self-intersection and cloth penetration are not verified."]}
