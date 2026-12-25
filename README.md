@@ -118,11 +118,19 @@ The overlap audit tests selected distinct dominant body regions with Blender BVH
 
 Importers split vertices along UV and hard-normal seams. Weights are solved on a temporary surface where vertices at identical positions are joined, then copied to every split vertex, so seams stay closed when posed. The exported mesh keeps its vertices and UVs. A job fails if weights differ across a seam; `seams` in `report.json` records the split vertex count and the largest difference.
 
+### Source comparison
+
+When GLB is one of the formats, a newly rigged model is also compared with the file it came from. The mesh is measured right after import, once object and parent transforms are applied. The finished `character.glb` is then read directly, without Blender's importer, and its skinned rest pose is worked out from the exported joints and inverse bind matrices. For each mesh, `source_fidelity` in `report.json` lists source and exported values for rest position, triangle count, UV sets, colour attributes, materials and images.
+
+A lost UV set, colour attribute, material or image, a different triangle count, a missing or extra mesh, or a rest pose more than 0.1% of body height from the source adds a warning. It never rejects a job. The turn made by automatic orientation, the Y-up axes of GLB and vertices split at seams are allowed for. Materials on no face are not counted.
+
+Limits: positions are compared between vertices, UV coordinates and image pixels are not compared, and textures the source file could not load are named as unreadable. FBX and BLEND files, and models that already have a skeleton, do not get this comparison.
+
 ## Outputs
 
 - `character.blend`: native Blender control rig and skin weights (or deform-only if chosen).
 - `character.fbx` and `character.glb`: deform skeleton and skin weights.
-- `report.json`: skeleton, landmark use, containment, pose tests, pole calibration, control validation, overlap audit and round-trip verification.
+- `report.json`: skeleton, landmark use, containment, pose tests, pole calibration, control validation, overlap audit, round-trip verification and source comparison.
 - `report.html`: offline viewer with fitted skeletal orbit, measured control and pose checks.
 - `blender.log`: local process output.
 
@@ -142,7 +150,7 @@ py -3 tests\run_regression.py --quick --output .\regression
 blender --background --python-exit-code 1 --python tests\test_snap.py -- path\to\character.blend
 ```
 
-Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` runs inside Blender.
+Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py`, `test_source_fidelity.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` and `tests/blender_source_fidelity.py` run inside Blender.
 
 ### Measured 0.3.0 release results
 
