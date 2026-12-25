@@ -101,6 +101,14 @@ py -3 autorig.py C:\Characters --timeout 120
 
 `--rig controls` is the default. `--rig deform` skips the native control layer, leaving a deform-only armature. Marker files apply to exactly one model. Folder processing is non-recursive and does not change inputs. Every job gets a unique directory. A Blender run that exceeds `--timeout` minutes (default 60, 0 for no limit) is stopped and reported as a failure. The CLI returns nonzero if any input is rejected.
 
+## Newer Blender versions
+
+Blender 4.3 is the only tested release. The Blender calls in `engine/` were compared with the release notes and API reference up to 5.3 and adjusted where those describe a change. AutoRig has not been run in 4.4 or later. Such a job carries a note in its report, and its exports still have to pass every check.
+
+- `engine/compat.py` holds the differences and the version policy. `report.json` records the Blender, Python and NumPy versions.
+- FBX files are read with the same importer as before. If it refuses an input and Blender also has the importer added in 4.5, AutoRig tries that one. Export checks never switch importers.
+- To check a release yourself, run `blender --background --python-exit-code 1 --python tests/blender_compat.py`.
+
 ## Automatic release gate for new skeletons
 
 1. Import and bake transforms, identify the body, normalize supported axis-aligned orientations and sample the surface.
@@ -142,7 +150,7 @@ py -3 tests\run_regression.py --quick --output .\regression
 blender --background --python-exit-code 1 --python tests\test_snap.py -- path\to\character.blend
 ```
 
-Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` runs inside Blender.
+Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py`, `test_blender_compat.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` runs inside Blender.
 
 ### Measured 0.3.0 release results
 
