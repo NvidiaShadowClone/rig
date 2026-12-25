@@ -5,6 +5,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 import bpy,numpy as np
 from fit import Bone
 from worker import export_files,vertex_snapshot,verify_exports
+from compat import to_array
 
 def mapped(n,target):
     core={'pelvis':'Hips','spine':'Spine','chest':'Chest','neck':'Neck','head':'Head'}
@@ -49,7 +50,7 @@ def convert(source,target,dest):
         for o in meshes:
             if old in o.vertex_groups:o.vertex_groups[old].name=new
     bpy.context.view_layer.update()
-    bones=[Bone(b.name,np.array(rig.matrix_world@b.head_local),np.array(rig.matrix_world@b.tail_local),
+    bones=[Bone(b.name,to_array(rig.matrix_world@b.head_local),to_array(rig.matrix_world@b.tail_local),
                 b.parent.name if b.parent else None,'') for b in rig.data.bones]
     snap=vertex_snapshot(meshes,bones)
     with tempfile.TemporaryDirectory(dir=dest.parent) as td:

@@ -2,6 +2,7 @@
 import bpy, numpy as np, shutil, math
 from mathutils.kdtree import KDTree
 from fit import FitError
+from compat import import_fbx, to_array
 
 def digest(path):
     import hashlib
@@ -37,7 +38,7 @@ def inspect_scene():
             obj=o.evaluated_get(graph)
             xyz=np.empty(len(obj.data.vertices)*3,np.float32)
             obj.data.vertices.foreach_get('co',xyz)
-            mat=np.array(obj.matrix_world)
+            mat=to_array(obj.matrix_world)
             parts.append(xyz.reshape(-1,3)@mat[:3,:3].T+mat[:3,3])
         samples.append(np.vstack(parts))
     scene.frame_set(start)
@@ -87,7 +88,7 @@ def preserve(args,report):
             bpy.context.scene.render.fps_base=base
             if f=='blend':bpy.ops.wm.open_mainfile(filepath=path,load_ui=False)
             elif f=='glb':bpy.ops.import_scene.gltf(filepath=path)
-            else:bpy.ops.import_scene.fbx(filepath=path,use_image_search=False)
+            else:import_fbx(path)
             b,n,frames,poses=inspect_scene()
             if not bones.issubset(b) or len(ref)!=len(poses):raise FitError('Skeleton or animation missing from '+f)
             if frames!=span:raise FitError("Animation duration changed during "+f+" conversion")
