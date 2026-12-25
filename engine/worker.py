@@ -16,6 +16,7 @@ from weights import geometry_weights, sanitize, verify, normalize, smooth_series
 import relaxed,adaptive,refine
 from surface import measures
 from seams import weld, edge_peak
+from voxel import voxel_weights
 VERSION="0.7.0"
 TESTED_BLENDER=(4,3)
 def log(msg): print("AUTORIG | "+msg,flush=True)
@@ -557,7 +558,7 @@ def solve(args,report,skip):
     report["marker_mode"]={"enabled":bool(markers),"provided_count":len(markers),"provided_names":sorted(markers)}
     style=None
     measurements=[]
-    if not markers and args.hands!="required" and args.method!="heat":
+    if not markers and args.hands!="required" and args.method not in ("heat","voxel"):
         for m in adaptive.frames(v,args.orientation=="auto"):
             vv=v@m.T
             info=adaptive.measure(vv)
@@ -615,13 +616,21 @@ def solve(args,report,skip):
     if joined.split:log(f"Joining {joined.split} seam vertices for weighting")
     # Finish the native solver before allocating geometry and diffusion buffers.
     raw_heat=None
-    if not style and args.method!="geometry":
+    if not style and args.method in ("auto","heat"):
         try:
             log("Generating Blender heat weights")
             raw_heat=heat(body,rig,bones,v,t,joined)
         except Exception as exc:
             if args.method=="heat":raise FitError("Heat-only method could not solve weights") from exc
             report["warnings"].append("Heat unavailable: "+str(exc))
+    raw_voxel=None
+    if not style and raw_heat is None and args.method in ("auto","voxel"):
+        try:
+            log("Generating voxel distance weights")
+            raw_voxel,report["voxel"]=voxel_weights(sv,joined.inverse[t],bones)
+        except (ValueError,MemoryError) as exc:
+            if args.method=="voxel":raise FitError("Voxel-only method could not solve weights: "+str(exc)) from exc
+            report["warnings"].append("Voxel weights unavailable: "+str(exc))
     log("Generating geometry and topology-smoothed skin weights")
     if style:
         geo,mask,primary=relaxed.weights(joined.vertices(chart),unit,style,se)
@@ -629,7 +638,7 @@ def solve(args,report,skip):
         geo,mask,primary=geometry_weights(sv,bones,se)
     primary=joined.expand(primary)
     def candidates():
-        nonlocal raw_heat
+        nonlocal raw_heat,raw_voxel
         if style:
             yield "anatomical_blend",geo
             if chosen is None:
@@ -641,6 +650,12 @@ def solve(args,report,skip):
                 for step,result in smooth_series(geo,se,mask,geo,(3,9,18)):
                     yield "repair_"+str(step),result
             return
+        if raw_voxel is not None:
+            base=sanitize(raw_voxel,geo,mask);raw_voxel=None
+            yield "voxel",base
+            for step,result in smooth_series(base,se,mask,geo):
+                yield "voxel_smooth_"+str(step),result
+            if args.method=="voxel":return
         seed,base="geometry",geo
         if raw_heat is not None:
             base=np.empty_like(raw_heat)
@@ -797,7 +812,7 @@ def main():
     parser.add_argument("--input",type=Path,required=True)
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--formats",nargs="+",choices=["blend","fbx","glb"],default=["blend","fbx","glb"])
-    parser.add_argument("--method",choices=["auto","geometry","heat"],default="auto")
+    parser.add_argument("--method",choices=["auto","geometry","heat","voxel"],default="auto")
     parser.add_argument("--validation",choices=["strict","relaxed"],default="strict")
     parser.add_argument("--hands",choices=["auto","required","body"],default="auto")
     parser.add_argument("--orientation",choices=["auto","preserve"],default="auto")
