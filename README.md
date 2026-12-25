@@ -97,9 +97,20 @@ py -3 autorig.py examples\mannequin_T.glb --markers .\my-markers.json --output .
 py -3 autorig.py C:\Characters --formats blend fbx glb --threads 0 --rig controls
 py -3 autorig.py C:\Characters --formats fbx glb --rig deform
 py -3 autorig.py C:\Characters --timeout 120
+py -3 autorig.py C:\Characters --formats blend fbx --names unreal
 ```
 
 `--rig controls` is the default. `--rig deform` skips the native control layer, leaving a deform-only armature. Marker files apply to exactly one model. Folder processing is non-recursive and does not change inputs. Every job gets a unique directory. A Blender run that exceeds `--timeout` minutes (default 60, 0 for no limit) is stopped and reported as a failure. The CLI returns nonzero if any input is rejected.
+
+### Engine bone names
+
+`--names` renames the deform bones and vertex groups in the exported FBX and GLB. The choices are `autorig` (default, native names), `mixamo`, `unreal`, `unity`, `vrm` and `godot`. BLEND always keeps the native names because its controls depend on them. `report.json` records the scheme and the name used for each bone in `bone_names`.
+
+- Only names change. No joints are added, and bone axes and rest poses stay the same. The rig has two spine bones and one neck bone, so it is not the Unreal 5 mannequin skeleton. Expect to retarget animations.
+- `vrm` writes VRM 1.0 bone names into the GLB. It does not make a `.vrm` file, which also needs humanoid metadata.
+- `ThumbProximal` is the first thumb joint in Unity but the second in VRM 1.0 and Godot, so the tables differ.
+- A model that already has a skeleton keeps its own bone names. The job prints a note and the report shows the scheme as `source`.
+- Import into the engines has not been tested. Check the humanoid mapping after importing. The Mixamo and Unreal names come from third-party listings, not from Adobe or Epic documentation.
 
 ## Automatic release gate for new skeletons
 
@@ -142,7 +153,7 @@ py -3 tests\run_regression.py --quick --output .\regression
 blender --background --python-exit-code 1 --python tests\test_snap.py -- path\to\character.blend
 ```
 
-Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` runs inside Blender.
+Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py`, `test_bone_names.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` and `tests/blender_bone_names.py` run inside Blender.
 
 ### Measured 0.3.0 release results
 
