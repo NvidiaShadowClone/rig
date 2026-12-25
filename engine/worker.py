@@ -16,6 +16,7 @@ from weights import geometry_weights, sanitize, verify, normalize, smooth_series
 import relaxed,adaptive,refine
 from surface import measures
 from seams import weld, edge_peak
+from layers import transfer
 VERSION="0.7.0"
 TESTED_BLENDER=(4,3)
 def log(msg): print("AUTORIG | "+msg,flush=True)
@@ -371,21 +372,6 @@ def check_seams(o,joined,w):
     if gap>1e-6:raise FitError("Weights differ across a UV seam in "+o.name)
     return {"split_vertices":joined.split,"max_weight_difference":gap}
 
-def transfer(body_v,body_w,v,bones,edges,height):
-    kd=KDTree(len(body_v))
-    for i,p in enumerate(body_v): kd.insert(p,i)
-    kd.balance()
-    raw=np.zeros((len(v),body_w.shape[1]),np.float32); far=0
-    for i,p in enumerate(v):
-        found=kd.find_n(p,min(4,len(body_v)))
-        if found[0][2]>.15*height: far+=1
-        factors=np.array([1/max(d,height*.0001)**2 for _,_,d in found]); factors/=factors.sum()
-        raw[i]=sum(body_w[j]*f for (_,j,_),f in zip(found,factors))
-    if far>max(5,.02*len(v)):
-        raise FitError("Separate mesh contains too many vertices far from the body")
-    g,mask,_=geometry_weights(v,bones,edges,height=height)
-    return sanitize(raw,g,mask),mask
-
 def export_files(rig,meshes,stage,formats,save_blend=True):
     bpy.ops.object.select_all(action="DESELECT")
     for o in [rig]+meshes:o.select_set(True)
@@ -736,10 +722,13 @@ def solve(args,report,skip):
         raise FitError("Cross-digit weight isolation check failed")
     for o in meshes:
         if o==body: continue
-        ov,oe,_=data[o]
+        ov,oe,ot=data[o]
         log("Transferring weights to "+o.name)
         part=weld(ov)
-        ow,om=transfer(sv,joined.vertices(w),part.vertices(ov),bones,part.edges(oe)[0],notes["height"])
+        ow,om,counts=transfer(sv,joined.inverse[t],joined.vertices(w),part.vertices(ov),part.inverse[ot],bones,part.edges(oe)[0],notes["height"])
+        report.setdefault("layers",{})[o.name]=counts
+        if counts["fallback"]:
+            report["warnings"].append("%d vertices of %s had no reliable match on the body and use nearest-vertex weights"%(counts["fallback"],o.name))
         ow=part.expand(ow);om=part.expand(om)
         report["seams"][o.name]=check_seams(o,part,ow)
         q=verify(ow,om)
