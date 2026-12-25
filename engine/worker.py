@@ -13,7 +13,7 @@ from markers import load as load_markers, from_bones as marker_points, construct
 from controls import build_controls, validate_controls, CONTROL_NAMES, align_chain_rolls
 from weights import geometry_weights, sanitize, verify, normalize, smooth_series
 
-import relaxed,adaptive,refine
+import relaxed,adaptive,refine,fidelity
 from surface import measures
 from seams import weld, edge_peak
 VERSION="0.7.0"
@@ -549,6 +549,7 @@ def solve(args,report,skip):
         from preserve import preserve
         return preserve(args,report)
     body,data=select_body(meshes)
+    source=fidelity.take(meshes,data)
     v,e,t=data[body]
     report["body_mesh"]=body.name
     report["mesh_stats"]=[{"name":o.name,"vertices":len(data[o][0]),"triangles":len(data[o][2])} for o in meshes]
@@ -784,6 +785,12 @@ def solve(args,report,skip):
                 bpy.ops.object.mode_set(mode="OBJECT")
         log("Reopening exports to verify hierarchy and weights")
         report["export_verification"]=verify_exports(stage,args.formats,bones,snapshot,notes["height"],args.rig=="controls",front,args.validation)
+        if "glb" in args.formats:
+            log("Comparing the exported GLB with the source model")
+            found=fidelity.check(stage/"character.glb",source,report["orientation"]["rotation_matrix"],notes["height"])
+            report["warnings"]+=found.pop("warnings")
+        else:found=dict(status="NOT_CHECKED",reason="GLB was not requested",table=[])
+        report["source_fidelity"]=dict(found,source=fidelity.summary(source))
         for f in args.formats: (stage/("character."+f)).replace(args.output/("character."+f))
         stage.rmdir()
     except Exception:
