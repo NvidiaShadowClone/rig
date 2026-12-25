@@ -145,6 +145,8 @@ blender --background --python-exit-code 1 --python tests\blender_snap.py -- path
 
 Files named `tests/test_*.py` need only Python and NumPy: `py -3 -m unittest discover -s tests`. Files named `tests/blender_*.py` run inside Blender: `blender --background --python-exit-code 1 --python tests\blender_collision.py`.
 
+GitHub Actions runs both kinds on every pull request, rigs the sample characters in Blender 4.3.2 on Linux and one on Windows, and keeps the exported files for 14 days. It also tries newer Blender releases without failing the run.
+
 ### Measured 0.3.0 release results
 
 Six positive synthetic integration cases accepted: automatic T-pose, A-pose, separate torso layer, corrected sideways orientation, 51-deform-bone articulated hands, and an adjusted elbow hotspot. Two negative cases were rejected: an out-of-bounds marker and a non-humanoid sphere. The adjusted elbow coordinate matched the saved marker exactly. All 18 interchange/native exports passed reopening checks. Each positive sample passed all 22 motion/control tests before saving and after reopening its controlled BLEND (264 control checks). Eight pose-matching directions (IK-to-FK and FK-to-IK for four limbs) passed on the articulated sample. Eight normalization, contour and marker unit tests passed. The prior controlled BVH collision tests also remain included.
