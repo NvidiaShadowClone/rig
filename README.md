@@ -123,8 +123,14 @@ Importers split vertices along UV and hard-normal seams. Weights are solved on a
 - `character.blend`: native Blender control rig and skin weights (or deform-only if chosen).
 - `character.fbx` and `character.glb`: deform skeleton and skin weights.
 - `report.json`: skeleton, landmark use, containment, pose tests, pole calibration, control validation, overlap audit and round-trip verification.
-- `report.html`: offline viewer with fitted skeletal orbit, measured control and pose checks.
+- `report.html`: offline viewer with the skinned character, fitted skeletal orbit, measured control and pose checks.
 - `blender.log`: local process output.
+
+### Skinned character in the report
+
+When a job exports `character.glb`, `report.html` shows the skinned mesh next to the pose checks. Four sliders apply arms up, squat, elbow bend and head turn, alone or mixed. "Show weights of" colours the mesh by one bone: grey means no weight from that bone and magenta means no weight from any bone. Drag or use the arrow keys to orbit, and pinch, scroll or press + and - to zoom.
+
+The mesh is stored inside the page, so it opens offline. Meshes above 20,000 vertices or 45,000 triangles are thinned for the page only, and the page says so; expect up to about 1 MB of data. Poses use linear blend skinning with the four strongest weights per vertex. They are a visual aid, separate from the measured pose tests, and textures are not shown. Without a GLB, without WebGL, or if the file cannot be read, the skeleton preview remains.
 
 ## Scope and limits
 
@@ -142,7 +148,7 @@ py -3 tests\run_regression.py --quick --output .\regression
 blender --background --python-exit-code 1 --python tests\test_snap.py -- path\to\character.blend
 ```
 
-Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` runs inside Blender.
+Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py`, `test_report_viewer.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` and `tests/blender_report_viewer.py` run inside Blender.
 
 ### Measured 0.3.0 release results
 
