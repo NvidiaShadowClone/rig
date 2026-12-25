@@ -101,6 +101,16 @@ py -3 autorig.py C:\Characters --timeout 120
 
 `--rig controls` is the default. `--rig deform` skips the native control layer, leaving a deform-only armature. Marker files apply to exactly one model. Folder processing is non-recursive and does not change inputs. Every job gets a unique directory. A Blender run that exceeds `--timeout` minutes (default 60, 0 for no limit) is stopped and reported as a failure. The CLI returns nonzero if any input is rejected.
 
+### Voxel distance weights
+
+`--method voxel` fills the body with voxels and measures the distance from each bone along paths that stay inside it, so limbs that nearly touch do not pull on each other. Holes such as an open neck are capped for this step only; the exported mesh is unchanged. In `auto` mode these weights are tried, next to the geometry weights, only when Blender heat weights fail. When heat works, voxel weights are not computed.
+
+- `py -3 autorig.py C:\Characters\scan.glb --method voxel --output .\output`
+- The grid has 160 voxels along the longest side, about 11 mm for a 1.75 m wide T-pose. Parts closer than about two voxels, such as fingers, can merge.
+- The bone-local masks still apply and are based on straight-line distance. A vertex whose straight-line nearest bone belongs to another limb falls back to its geometry weights.
+- If a native crash ends Blender during heat binding, the launcher retries with geometry weights only.
+- A mesh without a closed interior, such as a flat sheet, is rejected by this method.
+
 ## Automatic release gate for new skeletons
 
 1. Import and bake transforms, identify the body, normalize supported axis-aligned orientations and sample the surface.
