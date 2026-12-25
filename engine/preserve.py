@@ -71,7 +71,8 @@ def preserve(args,report):
                     export_all_influences=True,export_frame_range=True,export_animation_mode='SCENE')
             else:
                 bpy.ops.export_scene.fbx(filepath=str(path),add_leaf_bones=False,bake_anim=True,
-                    bake_anim_use_all_actions=False,bake_anim_use_nla_strips=False,bake_anim_simplify_factor=0)
+                    bake_anim_use_all_actions=False,bake_anim_use_nla_strips=False,bake_anim_simplify_factor=0,
+                    path_mode='COPY',embed_textures=True)
         for f,name in zip(args.formats,names):
             if args.input.suffix.lower()=='.'+f:
                 print("AUTORIG | Checking unchanged "+f.upper()+" copy",flush=True)
@@ -87,7 +88,8 @@ def preserve(args,report):
             bpy.context.scene.render.fps_base=base
             if f=='blend':bpy.ops.wm.open_mainfile(filepath=path,load_ui=False)
             elif f=='glb':bpy.ops.import_scene.gltf(filepath=path)
-            else:bpy.ops.import_scene.fbx(filepath=path,use_image_search=False)
+            # The importer moves every key by one frame by default.
+            else:bpy.ops.import_scene.fbx(filepath=path,use_image_search=False,anim_offset=0.)
             b,n,frames,poses=inspect_scene()
             if not bones.issubset(b) or len(ref)!=len(poses):raise FitError('Skeleton or animation missing from '+f)
             if frames!=span:raise FitError("Animation duration changed during "+f+" conversion")

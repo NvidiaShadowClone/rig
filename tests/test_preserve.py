@@ -26,6 +26,33 @@ def scene(start=0., end=24.):
     return action
 
 
+class PreserveTests(unittest.TestCase):
+    def convert(self, *formats, suffix=".glb", actions=(), images=()):
+        bpy.reset_mock(side_effect=True)
+        bpy.data.actions, bpy.data.images = [scene(), *actions], list(images)
+        write = lambda filepath, **kw: Path(filepath).write_bytes(b"x")
+        bpy.ops.export_scene.fbx.side_effect = bpy.ops.export_scene.gltf.side_effect = write
+        bpy.ops.wm.save_as_mainfile.side_effect = write
+        # Blender's FBX importer moves every key by anim_offset, 1 unless told otherwise.
+        bpy.ops.import_scene.fbx.side_effect = lambda anim_offset=1., **kw: scene(anim_offset, 24 + anim_offset)
+        report = {"warnings": []}
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / ("source" + suffix)
+            source.write_bytes(b"x")
+            out = Path(d) / "out"
+            out.mkdir()
+            preserve.preserve(N(markers=None, hands="auto", formats=list(formats), output=out, input=source,
+                                original_hash=preserve.digest(source)), report)
+        return report
+
+    def test_fbx_check_keeps_source_frames(self):
+        self.assertEqual(self.convert("fbx")["export_verification"][0]["frames"], (0, 24))
+
+    def test_fbx_embeds_textures(self):
+        self.convert("fbx")
+        options = bpy.ops.export_scene.fbx.call_args.kwargs
+        self.assertEqual((options.get("path_mode"), options.get("embed_textures")), ("COPY", True))
+
 class GameTests(unittest.TestCase):
     def test_importer_bone_shape_is_not_part_of_the_character(self):
         ball, body = MagicMock(type="MESH"), N(type="MESH", name="body", vertex_groups={})
