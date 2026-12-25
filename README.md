@@ -107,6 +107,8 @@ py -3 autorig.py C:\Characters --formats blend fbx --names unreal
 `--names` renames the deform bones and vertex groups in the exported FBX and GLB. The choices are `autorig` (default, native names), `mixamo`, `unreal`, `unity`, `vrm` and `godot`. BLEND always keeps the native names because its controls depend on them. `report.json` records the scheme and the name used for each bone in `bone_names`.
 
 - Only names change. No joints are added, and bone axes and rest poses stay the same. The rig has two spine bones and one neck bone, so it is not the Unreal 5 mannequin skeleton. Expect to retarget animations.
+- The Mixamo chain normally has `Spine2`; this output stops at `Spine1`, and the shoulders hang from it. Retarget Mixamo clips instead of applying them by bone name.
+- A mesh with the same name as an engine bone, such as `Head`, is exported as `Head_mesh`, because Unity can confuse the two. The job prints a note and `report.json` lists it in `renamed_objects`. BLEND keeps the original name.
 - `vrm` writes VRM 1.0 bone names into the GLB. It does not make a `.vrm` file, which also needs humanoid metadata.
 - `ThumbProximal` is the first thumb joint in Unity but the second in VRM 1.0 and Godot, so the tables differ.
 - A model that already has a skeleton keeps its own bone names. The job prints a note and the report shows the scheme as `source`.
