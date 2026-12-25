@@ -44,4 +44,40 @@ class OrientationTests(unittest.TestCase):
         self.assertLess(np.degrees(np.arccos((np.trace(m @ turn) - 1) / 2)), 3)
 
 
+class EditorTests(unittest.TestCase):
+    def state(self, d, points, vertices, rotation):
+        source = Path(d) / "hero.glb"
+        source.write_bytes(b"first export")
+        marker_editor.STATE.clear()
+        marker_editor.STATE.update(source=source, output=Path(d) / "m.json", rotation=rotation, vertices=vertices,
+                                   digest=markers.source_digest(source))
+        objects = {k: MagicMock(**{"matrix_world.translation": q}) for k, q in points.items()}
+        return source, patch.object(marker_editor, "markers", lambda: objects)
+
+    def test_model_changed_while_editing_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            source, placed = self.state(d, from_bones(run(V)[0]), V, np.eye(3))
+            with placed:
+                marker_editor.write_file()
+                (Path(d) / "m.json").unlink()
+                source.write_bytes(b"second export")
+                with self.assertRaisesRegex(FitError, "changed after"): marker_editor.write_file()
+            self.assertFalse((Path(d) / "m.json").exists())
+
+    def test_arms_down_markers_are_saved_with_a_reason(self):
+        v = np.array([[x, y, z] for x in (-.2, .2) for y in (-.15, .15) for z in np.linspace(0, 1, 9)])
+        points = from_bones(relaxed.landmarks(v, "stylized")[0])
+        for rotation in (np.eye(3), None):
+            with tempfile.TemporaryDirectory() as d:
+                _, placed = self.state(d, points, v, rotation)
+                with placed: marker_editor.write_file()
+                self.assertTrue((Path(d) / "m.json").exists())
+                self.assertIn("away from the body", marker_editor.STATE["problem"])
+
+    def test_good_and_partial_markers_have_no_problem(self):
+        points = from_bones(run(V)[0])
+        self.assertEqual(markers.problem(points, V, np.eye(3)), "")
+        self.assertEqual(markers.problem(points, V), "")
+        self.assertEqual(markers.problem({"pelvis": points["pelvis"]}, V), "")
+
 if __name__ == "__main__": unittest.main()
