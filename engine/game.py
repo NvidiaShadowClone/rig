@@ -40,7 +40,10 @@ def convert(source,target,dest):
     bpy.ops.import_scene.gltf(filepath=str(source))
     objects=bpy.context.scene.objects
     rig,=[o for o in objects if o.type=='ARMATURE']
-    meshes=[o for o in objects if o.type=='MESH']
+    # The glTF importer adds its own mesh as the bone display shape.
+    shapes={p.custom_shape for p in rig.pose.bones if p.custom_shape}
+    meshes=[o for o in objects if o.type=='MESH' and o not in shapes]
+    if not meshes:raise ValueError('The rig has no character mesh')
     if rig.animation_data or len(rig.data.bones) not in (21,51):raise ValueError('Select a newly generated rig')
     names={b.name:mapped(b.name,target) for b in rig.data.bones}
     if len(set(names.values()))!=len(names):raise ValueError('Ambiguous bone mapping')

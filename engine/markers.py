@@ -67,6 +67,14 @@ def orientation_from_landmarks(p):
     x=unit(x-z*np.dot(z,x));y=unit(np.cross(z,x))
     return validate_rotation(np.stack((x,y,z)))
 
+def snap_rotation(m,degrees=10):
+    """Use the nearest axis-aligned rotation when hand placement explains the difference."""
+    near=np.zeros((3,3))
+    for i in np.argsort(-np.abs(m).max(1)):
+        j=np.argmax(np.abs(m[i])*(np.abs(near).sum(0)==0));near[i,j]=np.sign(m[i,j])
+    angle=np.degrees(np.arccos(np.clip((np.trace(m@near.T)-1)/2,-1,1)))
+    return near if np.linalg.det(near)>0 and angle<=degrees else m
+
 def construct(points,vertices,relaxed=False):
     """Construct 21 connected deform bones; reject incompatible marker placements."""
     missing=set(LANDMARKS)-set(points)
@@ -96,7 +104,7 @@ def construct(points,vertices,relaxed=False):
             raise FitError("Leg markers must descend hip to knee to ankle")
         if p[key("ankle")][2]>lo[2]+.2*H:raise FitError("Ankle marker too high")
         if not relaxed and not sgn*(p[key("wrist")][0]-p[key("shoulder")][0])>.075*H:
-            raise FitError("Arm markers do not represent an extended arm")
+            raise FitError("Arm markers do not represent an extended arm; arms must be held away from the body")
         foot_directions.append(np.sign(p[key("toe")][1]-p[key("ankle")][1]))
         for name,a,b,parent in (("thigh","hip","knee","pelvis"),("shin","knee","ankle",key("thigh")),("foot","ankle","ball",key("shin")),("toe","ball","toe",key("foot"))):
             add(key(name),key(a),key(b),parent,"leg."+side)
@@ -108,3 +116,14 @@ def construct(points,vertices,relaxed=False):
     if any(min(a,b)/max(a,b)<.55 for a,b in zip(*ratios)):raise FitError("Left/right marker limb lengths are inconsistent")
     return bones,{"height":H,"axis":"Z up, X lateral","front_axis":"+Y" if foot_directions[0]>0 else "-Y",
                    "fit_method":"marker-assisted joint placement","bone_count":21,"hand_detail":"single hand bone per side"}
+
+def problem(points,vertices,rotation=None):
+    """Why a complete marker set would be refused, or an empty string."""
+    if set(points)!=set(LANDMARKS):return ""
+    try:
+        if rotation is None:
+            m=snap_rotation(orientation_from_landmarks(points))
+            points={k:m@q for k,q in points.items()};vertices=vertices@m.T
+        construct(points,vertices)
+    except FitError as ex:return str(ex)
+    return ""

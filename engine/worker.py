@@ -6,10 +6,10 @@ import bpy
 import numpy as np
 from mathutils import Vector, Matrix
 from mathutils.kdtree import KDTree
-from fit import fit, sampled_surface, FitError
+from fit import fit, sampled_surface, set_bends, FitError
 from hands import extend_hands, DIGITS
 from collisions import audit
-from markers import load as load_markers, from_bones as marker_points, construct as marker_bones, LANDMARKS, orientation_from_landmarks
+from markers import load as load_markers, from_bones as marker_points, construct as marker_bones, LANDMARKS, orientation_from_landmarks, snap_rotation
 from controls import build_controls, validate_controls, CONTROL_NAMES, align_chain_rolls
 from weights import geometry_weights, sanitize, verify, normalize, smooth_series
 
@@ -102,14 +102,16 @@ def orient_and_fit(body,data,report,orientation,hands,markers=None,marker_matrix
     markers=markers or {}
     full=set(markers)==set(LANDMARKS)
     if full:
-        matrices=[np.eye(3) if orientation=="preserve" else (marker_matrix if marker_matrix is not None else orientation_from_landmarks(markers))]
+        matrices=[np.eye(3) if orientation=="preserve" else (marker_matrix if marker_matrix is not None else snap_rotation(orientation_from_landmarks(markers)))]
+    elif orientation=="auto" and marker_matrix is not None:matrices=[marker_matrix,np.eye(3)]
     else:matrices=[np.eye(3)]
     if orientation=="auto" and not full:
         for perm in itertools.permutations(range(3)):
             for signs in itertools.product((1.,-1.),repeat=3):
                 m=np.eye(3)[list(perm)]*np.array(signs)[:,None]
                 if np.linalg.det(m)>.5 and not np.array_equal(m,np.eye(3)):matrices.append(m)
-        matrices[1:]=sorted(matrices[1:],key=lambda m:-np.trace(m))
+        first=len(matrices)-23
+        matrices[first:]=sorted(matrices[first:],key=lambda m:-np.trace(m))
     if not markers and orientation=="auto":
         matrices.extend(list(adaptive.frames(v))[1:])
     attempts=[]; report["orientation_attempts"]=attempts
@@ -150,7 +152,13 @@ def orient_and_fit(body,data,report,orientation,hands,markers=None,marker_matrix
                     lookup["hand."+side].head=placed["wrist."+side].copy()
                 if "palm."+side in markers:lookup["hand."+side].tail=placed["palm."+side].copy()
             notes["manual_landmarks"]=sorted(markers)
+        before=[(b,b.head,b.tail) for b in bones]
+        moved,notes["unchecked_bends"]=set_bends(bones,notes["height"],1 if notes["front_axis"]=="+Y" else -1,markers)
         containment=check_bones_inside(vv,t,bones,notes["height"])
+        if moved and not containment["passed"]:
+            for b,head,tail in before:b.head,b.tail=head,tail
+            notes["unchecked_bends"]+=moved
+            containment=check_bones_inside(vv,t,bones,notes["height"])
         if not containment["passed"]:
             report["fit"]=notes;report["skeleton_containment"]=containment
             raise FitError("Fitted skeleton has external bone segments")
@@ -605,6 +613,7 @@ def solve(args,report,skip):
     if not report["skeleton_containment"]["passed"]: raise FitError("Bone containment check failed; mesh may be open or joints outside surface")
     rig=create_rig(bones)
     if style:rig["relaxed_arms"]=style
+    if notes.get("unchecked_bends"):rig["unchecked_bends"]=",".join(notes["unchecked_bends"])
     front=1 if notes["front_axis"]=="+Y" else -1
     align_chain_rolls(rig,notes["height"],front)
     # Weights are solved on sv/se, where seam copies are one vertex, and
@@ -754,6 +763,8 @@ def solve(args,report,skip):
     if not ok: raise FitError("Final deformation validation failed")
     log("Auditing posed cross-region overlaps")
     report["overlap_audit"]=audit(rig,body,v,joined.triangles(t),primary,bones,front,pose_set,poses,evaluated,args.collision)
+    if report["overlap_audit"]["status"]=="REVIEW":
+        report["warnings"].append("Body parts that touch in the bind pose also meet in other places in some test poses. Check "+", ".join(p["pose"] for p in report["overlap_audit"]["poses"] if p["moved_contacts"])+".")
     if not report["overlap_audit"]["passed"]:raise FitError("Strict cross-region overlap audit failed")
     stage=args.output/".staging"; stage.mkdir()
     try:
@@ -765,6 +776,8 @@ def solve(args,report,skip):
             report["control_calibration"]=build_controls(rig,notes["height"],front,meshes)
             log("Testing IK reaches, FK switches and bind-pose preservation")
             report["control_validation"]=validate_controls(rig,[(o,data[o]) for o in meshes],notes["height"],front,args.validation)
+            leaning=report["control_validation"]["wrong_bends"]
+            if leaning:report["warnings"].append("IK bends the wrong way at "+", ".join(leaning)+". Move these joints slightly (knees forward, elbows back) in the marker editor.")
             if not report["control_validation"]["passed"]:raise FitError("Animation control validation failed; rig not released")
             if "blend" in args.formats:
                 try:bpy.ops.file.pack_all()

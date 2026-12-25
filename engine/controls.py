@@ -22,6 +22,10 @@ def angle_delta(a,b):
     q=a.to_quaternion().rotation_difference(b.to_quaternion())
     return min(q.angle,2*math.pi-q.angle)
 
+def facing(bend,front,kind):
+    """1 for a knee bent straight forward or an elbow straight back, -1 for the opposite."""
+    return bend.y*front*(1 if kind=="leg" else -1)/max(bend.length,1e-12)
+
 def chain_geometry(rig,upper,lower,front,kind,H):
     a=rig.data.bones[upper].head_local.copy(); b=rig.data.bones[lower].head_local.copy();c=rig.data.bones[lower].tail_local.copy()
     chord=unit(c-a); bend=perpendicular(b-a,chord)
@@ -33,6 +37,13 @@ def chain_geometry(rig,upper,lower,front,kind,H):
     length=(b-a).length+(c-b).length
     pole=b+normal*max(length*.65,.08*H)
     return a,b,c,chord,normal,length,pole
+
+def hinge_limits(upper_axis,lower_axis,hinge,kind):
+    """Flexion range from the bind pose. align_chain_rolls sets the hinge to
+    chord x bend, so flexing toward the pole is always a negative turn."""
+    rest_bend=math.atan2(hinge.dot(upper_axis.cross(lower_axis)),upper_axis.dot(lower_axis))
+    limit=math.radians(150 if kind=="arm" else 145)
+    return max(-math.pi,-limit-rest_bend),min(math.pi,math.radians(4)-rest_bend)
 
 def shape(name,kind,collection):
     mesh=bpy.data.meshes.new(name)
@@ -161,13 +172,9 @@ def build_controls(rig,height,front,meshes):
         upper_axis=unit(rig.data.bones[up].tail_local-rig.data.bones[up].head_local)
         lower_axis=unit(rig.data.bones[low].tail_local-rig.data.bones[low].head_local)
         hinge=rig.data.bones[low].matrix_local.to_3x3().col[2].normalized()
-        rest_bend=math.atan2(hinge.dot(upper_axis.cross(lower_axis)),upper_axis.dot(lower_axis))
-        sign=1. if rest_bend>=0 else -1.
         p.lock_ik_x=True;p.lock_ik_y=True;p.lock_ik_z=False
         p.use_ik_limit_z=True
-        limit=math.radians(150 if kind=="arm" else 145)
-        limits=sorted((sign*math.radians(-4)-rest_bend,sign*limit-rest_bend))
-        p.ik_min_z=max(-math.pi,limits[0]);p.ik_max_z=min(math.pi,limits[1])
+        p.ik_min_z,p.ik_max_z=hinge_limits(upper_axis,lower_axis,hinge,kind)
         ik=p.constraints.new("IK");ik.name="VaultLabz Two-Bone IK";ik.target=rig;ik.subtarget=target;ik.pole_target=rig;ik.pole_subtarget=pole
         ik.chain_count=2;ik.use_tail=True;ik.use_stretch=False;ik.use_rotation=False;ik.iterations=128;ik.influence=0.
         rot=rig.pose.bones[end].constraints.new("COPY_ROTATION");rot.name="VaultLabz End Rotation";rot.target=rig;rot.subtarget=target
@@ -201,6 +208,8 @@ def validate_controls(rig,items,height,front,level="strict"):
     reset(rig)
     for limb in LIMBS:set_switch(rig,limb[-1],1.)
     records=[];passed=True
+    # Bends set by the user or a lowered-arm profile are reported, not rejected.
+    allowed=rig.get("unchecked_bends","").split(",");relaxed=bool(rig.get("relaxed_arms"));wrong=[]
     rest_bones={b.name:(b.head_local.copy(),b.tail_local.copy(),b.matrix_local.copy()) for b in rig.data.bones if b.use_deform}
     rest_mesh_error=max(float(np.linalg.norm(evaluated_mesh(o)-v,axis=1).max()) for o,(v,e,t) in items)
     rest_joint_error=max(max((rig.pose.bones[n].head-a).length,(rig.pose.bones[n].tail-b).length) for n,(a,b,_) in rest_bones.items())
@@ -232,6 +241,12 @@ def validate_controls(rig,items,height,front,level="strict"):
             for label,delta in (("retract",-.18*length*chord),("offset",-.12*length*chord+.08*length*normal)):
                 reset(rig);move_control(rig,target,delta)
                 rec=load_test(f"{prop}_{label}",target,up,low,kind,side,prop)
+                if label=="retract" and not (relaxed and kind=="arm"):
+                    joint=("knee." if kind=="leg" else "elbow.")+side
+                    q=rig.pose.bones[up];mid=q.tail-q.head;line=unit(rig.pose.bones[low].tail-q.head)
+                    rec["rest_bend_facing"]=facing(normal,front,kind);rec["solved_bend_facing"]=facing(perpendicular(mid,line),front,kind)
+                    if rec["rest_bend_facing"]<=(0 if kind=="leg" else .5) or rec["solved_bend_facing"]<=0:
+                        wrong.append(joint);rec["passed"]&=relaxed or joint in allowed
                 records.append(rec);passed &= rec["passed"]
             # A moved pole must rotate the bend plane without losing the goal.
             reset(rig);move_control(rig,target,-chord*.15*length)
@@ -274,7 +289,7 @@ def validate_controls(rig,items,height,front,level="strict"):
     finally:
         reset(rig)
         for limb in LIMBS:set_switch(rig,limb[-1],1.)
-    return {"passed":bool(passed),"controls":len(CONTROL_NAMES),"rest":rest,"tests":records,"passed_tests":sum(q["passed"] for q in records),"test_count":len(records)}
+    return {"passed":bool(passed),"controls":len(CONTROL_NAMES),"rest":rest,"wrong_bends":wrong,"tests":records,"passed_tests":sum(q["passed"] for q in records),"test_count":len(records)}
 
 def align_chain_rolls(rig,height,front):
     """Choose a common hinge-plane normal for each two-bone chain."""

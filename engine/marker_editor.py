@@ -1,5 +1,6 @@
 """Native Blender 3D landmark editor, launched as a separate local window."""
 import sys,argparse
+from textwrap import wrap
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import bpy
@@ -9,7 +10,7 @@ from mathutils.bvhtree import BVHTree
 from bpy_extras import view3d_utils
 from bpy.props import EnumProperty, StringProperty
 from worker import import_model,select_body,orient_and_fit
-from markers import LANDMARKS,LABELS,from_bones,save,load
+from markers import LANDMARKS,LABELS,from_bones,save,load,source_digest,problem
 from fit import FitError
 
 STATE={}
@@ -38,7 +39,10 @@ def write_file():
     m=STATE["rotation"]
     points={name:np.asarray(o.matrix_world.translation,float) if m is None else m.T@np.asarray(o.matrix_world.translation,float) for name,o in markers().items()}
     if not points:raise FitError("Place at least one landmark before saving")
-    return save(STATE["output"],STATE["source"],points,m)
+    if source_digest(STATE["source"])!=STATE["digest"]:raise FitError("The model file changed after this editor opened; close the editor and reopen it")
+    path=save(STATE["output"],STATE["source"],points,m)
+    STATE["problem"]=problem({n:np.asarray(o.matrix_world.translation,float) for n,o in markers().items()},STATE["vertices"],m)
+    return path
 
 def items(self,context):
     present=markers()
@@ -120,6 +124,9 @@ class VLZ_OT_save(bpy.types.Operator):
         try:p=write_file()
         except Exception as e:self.report({"ERROR"},str(e));return {"CANCELLED"}
         context.scene.vlz_marker_status=f"Saved {len(markers())}/{len(LANDMARKS)} joints"
+        if STATE["problem"]:
+            context.scene.vlz_marker_status+=", but they will be refused"
+            self.report({"WARNING"},"Saved, but a run will refuse these markers: "+STATE["problem"]);return {"FINISHED"}
         self.report({"INFO"},"Landmarks saved: "+str(p));return {"FINISHED"}
 
 class VLZ_PT_panel(bpy.types.Panel):
@@ -141,7 +148,16 @@ class VLZ_PT_panel(bpy.types.Panel):
         layout.separator()
         layout.operator("vlz_marker.save",icon="FILE_TICK")
         layout.label(text=context.scene.vlz_marker_status or "No marker file saved yet")
+        if STATE.get("problem"):
+            for line in wrap(STATE["problem"],38):layout.label(text=line)
         layout.label(text="Return to AutoRig to run validation.")
+
+class VLZ_PT_error(bpy.types.Panel):
+    bl_label="Model could not be opened"
+    bl_idname="VLZ_PT_marker_error"
+    bl_space_type="VIEW_3D";bl_region_type="UI";bl_category="VaultLabz"
+    def draw(self,context):
+        for line in wrap(STATE["error"],38):self.layout.label(text=line)
 
 CLASSES=(VLZ_OT_place,VLZ_OT_select,VLZ_OT_remove,VLZ_OT_next,VLZ_OT_restore,VLZ_OT_save,VLZ_PT_panel)
 
@@ -163,9 +179,19 @@ def main():
     p.add_argument("--headless-save",action="store_true")
     args=p.parse_args(sys.argv[sys.argv.index("--")+1:])
     source=args.input.resolve();output=args.output.resolve()
-    meshes=import_model(source)
-    if meshes is None:raise RuntimeError("Use Auto mode to preserve an existing skeleton.")
-    body,data=select_body(meshes)
+    try:
+        digest=source_digest(source)
+        meshes=import_model(source)
+        if meshes is None:raise RuntimeError("This model already has a skeleton. Use Auto mode to preserve an existing skeleton.")
+        body,data=select_body(meshes)
+    except Exception as ex:
+        if args.headless_save:raise
+        STATE["error"]=str(ex);print("VLZ_MARKERS_ERROR |",ex,flush=True)
+        bpy.utils.register_class(VLZ_PT_error)
+        for screen in bpy.data.screens:
+            for area in screen.areas:
+                if area.type=="VIEW_3D":area.spaces.active.show_region_ui=True
+        return
     report={};suggestions={};rotation=None
     try:
         bones,notes,_=orient_and_fit(body,data,report,"auto","body")
@@ -178,7 +204,7 @@ def main():
     H=float(np.ptp(v,axis=0).max())
     coll=bpy.data.collections.new("VaultLabz Joint Markers");bpy.context.scene.collection.children.link(coll)
     tree=BVHTree.FromPolygons(v.tolist(),t.tolist(),all_triangles=True)
-    STATE.update(source=source,output=output,body=body,height=H,collection=coll,rotation=rotation,suggestions=suggestions,tree=tree,status=status)
+    STATE.update(source=source,digest=digest,vertices=v,output=output,body=body,height=H,collection=coll,rotation=rotation,suggestions=suggestions,tree=tree,status=status)
     for o in meshes:
         if o!=body:o.hide_set(True)
     for k,q in suggestions.items():place(k,q)

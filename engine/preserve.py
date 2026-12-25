@@ -44,6 +44,13 @@ def inspect_scene():
     if not all(np.isfinite(a).all() for a in samples):raise FitError('Nonfinite skin coordinates.')
     return bones,count,(start,end),samples
 
+def other_clips():
+    """Skeleton actions besides the active one, which is the only one converted."""
+    rig=next(a for a in bpy.context.scene.objects if a.type=='ARMATURE')
+    active=rig.animation_data and rig.animation_data.action
+    return sorted(a.name for a in bpy.data.actions if a!=active and
+                  any(c.data_path.startswith('pose.bones') for c in getattr(a,'fcurves',())))
+
 def preserve(args,report):
     if args.markers or args.hands=='required':
         raise FitError('Existing skeleton detected. Use auto hand detail and remove marker overrides to preserve it.')
@@ -54,6 +61,9 @@ def preserve(args,report):
     if size<1e-7:raise FitError('Empty skin bounds')
     report.update(selected_method='Preserve source skeleton and animation',fit={'bone_count':len(bones)},
                   source_frames=span,export_verification=[])
+    converted=[f.upper() for f in args.formats if f!='blend' and args.input.suffix.lower()!='.'+f]
+    clips=other_clips() if converted else []
+    if clips:report['warnings'].append('The converted '+' and '.join(converted)+' contains only the active animation. Left out: '+', '.join(clips))
     stage=args.output/'.staging';stage.mkdir()
     names=['character.'+f for f in args.formats]
     try:
@@ -63,15 +73,20 @@ def preserve(args,report):
             if args.input.suffix.lower()=='.'+f and f!='blend':
                 shutil.copyfile(args.input,path)
             elif f=='blend':
+                lost=[]
                 for img in bpy.data.images:
-                    if img.source=="FILE" and img.has_data and not img.packed_file:img.pack()
+                    if img.source!="FILE" or img.packed_file:continue
+                    try:img.pack()
+                    except RuntimeError:lost.append(img.name)
+                if lost:report['warnings'].append('Textures not found, so not stored in the BLEND: '+', '.join(lost))
                 bpy.ops.wm.save_as_mainfile(filepath=str(path),copy=True)
             elif f=='glb':
                 bpy.ops.export_scene.gltf(filepath=str(path),export_format='GLB',export_animations=True,
                     export_all_influences=True,export_frame_range=True,export_animation_mode='SCENE')
             else:
                 bpy.ops.export_scene.fbx(filepath=str(path),add_leaf_bones=False,bake_anim=True,
-                    bake_anim_use_all_actions=False,bake_anim_use_nla_strips=False,bake_anim_simplify_factor=0)
+                    bake_anim_use_all_actions=False,bake_anim_use_nla_strips=False,bake_anim_simplify_factor=0,
+                    path_mode='COPY',embed_textures=True)
         for f,name in zip(args.formats,names):
             if args.input.suffix.lower()=='.'+f:
                 print("AUTORIG | Checking unchanged "+f.upper()+" copy",flush=True)
@@ -87,7 +102,8 @@ def preserve(args,report):
             bpy.context.scene.render.fps_base=base
             if f=='blend':bpy.ops.wm.open_mainfile(filepath=path,load_ui=False)
             elif f=='glb':bpy.ops.import_scene.gltf(filepath=path)
-            else:bpy.ops.import_scene.fbx(filepath=path,use_image_search=False)
+            # The importer moves every key by one frame by default.
+            else:bpy.ops.import_scene.fbx(filepath=path,use_image_search=False,anim_offset=0.)
             b,n,frames,poses=inspect_scene()
             if not bones.issubset(b) or len(ref)!=len(poses):raise FitError('Skeleton or animation missing from '+f)
             if frames!=span:raise FitError("Animation duration changed during "+f+" conversion")
