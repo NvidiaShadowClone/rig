@@ -152,6 +152,13 @@ class VLZ_PT_panel(bpy.types.Panel):
             for line in wrap(STATE["problem"],38):layout.label(text=line)
         layout.label(text="Return to AutoRig to run validation.")
 
+class VLZ_PT_error(bpy.types.Panel):
+    bl_label="Model could not be opened"
+    bl_idname="VLZ_PT_marker_error"
+    bl_space_type="VIEW_3D";bl_region_type="UI";bl_category="VaultLabz"
+    def draw(self,context):
+        for line in wrap(STATE["error"],38):self.layout.label(text=line)
+
 CLASSES=(VLZ_OT_place,VLZ_OT_select,VLZ_OT_remove,VLZ_OT_next,VLZ_OT_restore,VLZ_OT_save,VLZ_PT_panel)
 
 # Dynamic enums must retain string references in Blender's Python API.
@@ -172,10 +179,19 @@ def main():
     p.add_argument("--headless-save",action="store_true")
     args=p.parse_args(sys.argv[sys.argv.index("--")+1:])
     source=args.input.resolve();output=args.output.resolve()
-    digest=source_digest(source)
-    meshes=import_model(source)
-    if meshes is None:raise RuntimeError("Use Auto mode to preserve an existing skeleton.")
-    body,data=select_body(meshes)
+    try:
+        digest=source_digest(source)
+        meshes=import_model(source)
+        if meshes is None:raise RuntimeError("This model already has a skeleton. Use Auto mode to preserve an existing skeleton.")
+        body,data=select_body(meshes)
+    except Exception as ex:
+        if args.headless_save:raise
+        STATE["error"]=str(ex);print("VLZ_MARKERS_ERROR |",ex,flush=True)
+        bpy.utils.register_class(VLZ_PT_error)
+        for screen in bpy.data.screens:
+            for area in screen.areas:
+                if area.type=="VIEW_3D":area.spaces.active.show_region_ui=True
+        return
     report={};suggestions={};rotation=None
     try:
         bones,notes,_=orient_and_fit(body,data,report,"auto","body")

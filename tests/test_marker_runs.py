@@ -80,4 +80,21 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(markers.problem(points, V), "")
         self.assertEqual(markers.problem({"pelvis": points["pelvis"]}, V), "")
 
+    def open(self, *extra, **model):
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "hero.glb"
+            source.write_bytes(b"x")
+            argv = ["blender", "--", "--input", str(source), "--output", str(Path(d) / "m.json"), *extra]
+            marker_editor.STATE.clear()
+            bpy.utils.register_class.reset_mock()
+            with patch.object(sys, "argv", argv), patch.object(marker_editor, "import_model", **model): marker_editor.main()
+        return [c.args[0] for c in bpy.utils.register_class.call_args_list]
+
+    def test_unusable_model_explains_itself(self):
+        for model, text in (({"return_value": None}, "existing skeleton"), ({"side_effect": FitError("shape keys")}, "shape keys")):
+            self.assertEqual(self.open(**model), [marker_editor.VLZ_PT_error])
+            self.assertIn(text, marker_editor.STATE["error"])
+            with self.assertRaisesRegex(Exception, text): self.open("--headless-save", **model)
+
+
 if __name__ == "__main__": unittest.main()
