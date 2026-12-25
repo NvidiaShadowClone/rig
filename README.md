@@ -118,6 +118,12 @@ The overlap audit tests selected distinct dominant body regions with Blender BVH
 
 Importers split vertices along UV and hard-normal seams. Weights are solved on a temporary surface where vertices at identical positions are joined, then copied to every split vertex, so seams stay closed when posed. The exported mesh keeps its vertices and UVs. A job fails if weights differ across a seam; `seams` in `report.json` records the split vertex count and the largest difference.
 
+## Clothing and other separate layers
+
+Each vertex of a separate mesh is matched to the closest point on the body surface and takes the weights interpolated there. A match counts only within 5% of body height and when both surfaces face the same way within 35 degrees. Linings and inside-out cloth may match facing the other way, but only on a side of the layer where most nearby vertices do. This keeps the inside of a trouser leg from following the other leg, and a sleeve from following the torso beside it. The remaining vertices are filled smoothly along the layer mesh from the trusted ones. A disconnected piece with no trusted match uses the four nearest body vertices and adds a warning. A layer is still rejected when more than 2% of its vertices (and more than five) are farther than 15% of body height from the body.
+
+`layers` in `report.json` lists `confident`, `filled`, `fallback` and `flipped` counts for each mesh, after joining seam copies. Known limits: a separate panel that lies closer to the wrong limb can still follow it, wide skirts take their weights from the nearest trusted cloth, and nothing here prevents cloth from passing through the body.
+
 ## Outputs
 
 - `character.blend`: native Blender control rig and skin weights (or deform-only if chosen).
@@ -142,7 +148,7 @@ py -3 tests\run_regression.py --quick --output .\regression
 blender --background --python-exit-code 1 --python tests\test_snap.py -- path\to\character.blend
 ```
 
-Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` runs inside Blender.
+Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py`, `test_clothing_weights.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` and `tests/blender_clothing_weights.py` run inside Blender.
 
 ### Measured 0.3.0 release results
 
