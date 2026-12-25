@@ -5,10 +5,10 @@ from pathlib import Path
 from datetime import datetime
 import re, uuid
 from resources import worker_count,worker_env
+from engine.compat import TESTED_BLENDER
 
 ROOT=Path(__file__).resolve().parent
 EXTS={".glb",".gltf",".fbx",".obj",".stl"}
-TESTED_BLENDER=(4,3)
 JOB_TIMEOUT=60*60
 
 def blender_rank(path):
@@ -149,7 +149,7 @@ def main():
     parser.add_argument("--gui",action="store_true")
     args=parser.parse_args()
     if args.edit_markers:
-        if not args.blender or not Path(args.blender).is_file():parser.error("Blender 4.x not found")
+        if not args.blender or not Path(args.blender).is_file():parser.error("Blender 4.3 or later not found")
         src=args.edit_markers.resolve()
         if not src.is_file():parser.error("Marker editor input missing")
         dest=(args.markers or src.with_suffix(".vlz-markers.json")).resolve()
@@ -157,7 +157,7 @@ def main():
     if args.gui or not args.inputs:
         from quick import launch
         launch(args.inputs); return 0
-    if not args.blender or not Path(args.blender).is_file(): parser.error("Blender 4.x not found; specify --blender")
+    if not args.blender or not Path(args.blender).is_file(): parser.error("Blender 4.3 or later not found; specify --blender")
     items=list(model_files(args.inputs))
     if not items: parser.error("No supported input files")
     if args.markers and (len(items)!=1 or not args.markers.is_file()):parser.error("A marker document requires exactly one input and an existing JSON file")

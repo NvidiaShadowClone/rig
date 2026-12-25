@@ -1,4 +1,4 @@
-"""Run in Blender 4.x: --background --disable-autoexec --python worker.py -- ..."""
+"""Run in Blender 4.3 or later: --background --disable-autoexec --python worker.py -- ..."""
 from pathlib import Path
 import argparse, sys, json, traceback, time, shutil, math
 sys.path.insert(0,str(Path(__file__).resolve().parent))
@@ -16,8 +16,8 @@ from weights import geometry_weights, sanitize, verify, normalize, smooth_series
 import relaxed,adaptive,refine
 from surface import measures
 from seams import weld, edge_peak
+from compat import import_fbx, to_array, version_note
 VERSION="0.7.0"
-TESTED_BLENDER=(4,3)
 def log(msg): print("AUTORIG | "+msg,flush=True)
 def read_mesh(obj):
     mesh=obj.data
@@ -31,7 +31,7 @@ def import_model(path):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     ext=path.suffix.lower()
     if ext in (".glb",".gltf"): bpy.ops.import_scene.gltf(filepath=str(path))
-    elif ext==".fbx": bpy.ops.import_scene.fbx(filepath=str(path),use_anim=True,use_image_search=False)
+    elif ext==".fbx": import_fbx(path,reset=lambda:bpy.ops.wm.read_factory_settings(use_empty=True))
     elif ext==".obj": bpy.ops.wm.obj_import(filepath=str(path))
     elif ext==".stl": bpy.ops.wm.stl_import(filepath=str(path))
     else: raise FitError("Supported inputs: OBJ, FBX, GLB, GLTF, STL")
@@ -415,7 +415,7 @@ def vertex_snapshot(objects,bones):
         n=len(o.data.vertices)
         coords=np.empty(n*3,np.float32)
         o.data.vertices.foreach_get("co",coords)
-        M=np.asarray(o.matrix_world)
+        M=to_array(o.matrix_world)
         xyz[start:start+n]=coords.reshape(-1,3)@M[:3,:3].T+M[:3,3]
         lut={g.index:byname[g.name] for g in o.vertex_groups if g.name in byname}
         for ve in o.data.vertices:
@@ -446,7 +446,7 @@ def verify_exports(stage,formats,bones,snapshot,height,controlled=False,front=-1
         path=stage/("character."+f)
         bpy.ops.wm.read_factory_settings(use_empty=True)
         if f=="blend": bpy.ops.wm.open_mainfile(filepath=str(path),load_ui=False)
-        elif f=="fbx": bpy.ops.import_scene.fbx(filepath=str(path),use_anim=True,use_image_search=False)
+        elif f=="fbx": import_fbx(path)
         elif f=="glb": bpy.ops.import_scene.gltf(filepath=str(path))
         arms=[o for o in bpy.context.scene.objects if o.type=="ARMATURE"]
         if len(arms)!=1: raise FitError("Reimport: expected one armature in "+f)
@@ -815,8 +815,9 @@ def main():
                       "Numeric deformation checks are not anatomical certification.",
                       "Limited cross-region overlap audit; full self-intersection and cloth penetration are not verified."]}
     report["blender_version"]=bpy.app.version_string
-    if bpy.app.version[:2]!=TESTED_BLENDER:
-        report["warnings"].append("Tested with Blender %d.%d only; this job used "%TESTED_BLENDER+bpy.app.version_string)
+    report["python_version"],report["numpy_version"]=sys.version.split()[0],np.__version__
+    note=version_note(bpy.app.version,bpy.app.version_string)
+    if note:report["warnings"].append(note)
     report["blender_threads"]=int(sys.argv[sys.argv.index("-t")+1]) if "-t" in sys.argv else None
     start=time.monotonic()
     try: run(args,report)
