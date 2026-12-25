@@ -72,7 +72,7 @@ class PreserveTests(unittest.TestCase):
 
 class GameTests(unittest.TestCase):
     def test_importer_bone_shape_is_not_part_of_the_character(self):
-        ball, body = MagicMock(type="MESH"), N(type="MESH", name="body", vertex_groups={})
+        ball, body = MagicMock(type="MESH"), MagicMock(type="MESH")
         bone = lambda i: N(name=f"b{i}", head_local=np.zeros(3), tail_local=np.ones(3), parent=None)
         rig = N(type="ARMATURE", animation_data=None, matrix_world=np.eye(3), pose=N(bones=[N(custom_shape=ball), N(custom_shape=None)]))
         rig.data = N(bones=type("Bones", (dict,), {"__iter__": lambda s: iter(s.values())})({f"b{i}": bone(i) for i in range(21)}))
