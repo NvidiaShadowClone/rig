@@ -81,14 +81,38 @@ def _rename(rig,meshes,pairs):
             _rename(rig,meshes,[(got,old)])
             raise ValueError("Bone name already in use: "+new)
 
+def free_bone_names(rig,meshes):
+    """Rename objects called like a bone, ignoring case. Returns (object, old name) pairs."""
+    bones={b.name.casefold() for b in rig.data.bones}
+    taken=bones|{o.name.casefold() for o in [rig]+meshes}
+    moved=[]
+    for o in [rig]+meshes:
+        old=o.name
+        if old.casefold() not in bones:continue
+        base=new=old+("_rig" if o is rig else "_mesh")
+        i=1
+        while new.casefold() in taken:
+            i+=1;new=base+str(i)
+        moved.append((o,old))
+        o.name=new
+        taken.add(o.name.casefold())
+    return moved
+
 @contextmanager
 def renamed(rig,meshes,table):
-    """Give bones and vertex groups engine names inside the block, then restore them."""
+    """Give bones and vertex groups engine names inside the block, then restore them.
+
+    Unity matches humanoid bones by node name, so an object may not share one. Yields the
+    original and temporary names of the objects that had to move; a native export moves none.
+    """
     pairs=[(b.name,table[b.name]) for b in rig.data.bones if b.name in table]
-    done=[]
+    done=[];moved=[]
     try:
         for pair in pairs:
             _rename(rig,meshes,[pair])
             done.append(pair)
-        yield
-    finally:_rename(rig,meshes,[(new,old) for old,new in reversed(done)])
+        if any(old!=new for old,new in pairs):moved=free_bone_names(rig,meshes)
+        yield {old:o.name for o,old in moved}
+    finally:
+        for o,old in moved:o.name=old
+        _rename(rig,meshes,[(new,old) for old,new in reversed(done)])

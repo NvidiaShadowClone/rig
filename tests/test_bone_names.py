@@ -125,7 +125,7 @@ def scene(native, follow, extra=()):
     mesh, rig = Thing(), Thing()
     mesh.name, mesh.vertex_groups = "Body", Items()
     mesh.vertex_groups.extend(Item(mesh.vertex_groups, n) for n in native)
-    rig.data = Thing()
+    rig.name, rig.data = "Rig", Thing()
     rig.data.bones = Items()
     rig.data.bones.extend(Item(rig.data.bones, n, [mesh.vertex_groups] if follow else ()) for n in [*native, *extra])
     return rig, mesh
@@ -168,6 +168,30 @@ class RenameTests(unittest.TestCase):
         with renamed(rig, [mesh], table):
             self.assertIn("thigh_twist.L", rig.data.bones)
         self.assertEqual(rename_bones([Bone("thigh_twist.L", 0, 0, "thigh.L", "")], table)[0].parent, "LeftUpperLeg")
+
+
+    def test_objects_named_like_a_bone_step_aside(self):
+        table = names("unity")
+        rig, mesh = scene(table, True)
+        rig.name = "Hips"
+        others = [Thing() for _ in range(4)]
+        for o, name in zip(others, ("Head", "head", "Neck", "Neck_mesh")):
+            o.name, o.vertex_groups = name, Items()
+        everything = [rig, mesh, *others]
+        before = [o.name for o in everything]
+        with self.assertRaises(OSError), renamed(rig, [mesh, *others], table) as moved:
+            inside = [o.name for o in everything]
+            self.assertEqual(inside, ["Hips_rig", "Body", "Head_mesh", "head_mesh2", "Neck_mesh2", "Neck_mesh"])
+            self.assertEqual(moved, {a: b for a, b in zip(before, inside) if a != b})
+            raise OSError("disk full")
+        self.assertEqual([o.name for o in everything], before)
+
+    def test_native_export_leaves_objects_alone(self):
+        table = names("autorig")
+        rig, mesh = scene(table, True)
+        mesh.name = "head"
+        with renamed(rig, [mesh], table) as moved:
+            self.assertEqual((mesh.name, moved), ("head", {}))
 
 
 class LauncherTests(unittest.TestCase):

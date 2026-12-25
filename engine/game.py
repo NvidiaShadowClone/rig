@@ -4,7 +4,7 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import bpy,numpy as np
 from fit import Bone
-from naming import names as engine_names
+from naming import names as engine_names, free_bone_names
 from worker import export_files,vertex_snapshot,verify_exports
 
 def convert(source,target,dest):
@@ -24,6 +24,7 @@ def convert(source,target,dest):
         rig.data.bones[old].name=new
         for o in meshes:
             if old in o.vertex_groups:o.vertex_groups[old].name=new
+    free_bone_names(rig,meshes)
     bpy.context.view_layer.update()
     bones=[Bone(b.name,np.array(rig.matrix_world@b.head_local),np.array(rig.matrix_world@b.tail_local),
                 b.parent.name if b.parent else None,'') for b in rig.data.bones]
