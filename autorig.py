@@ -5,9 +5,9 @@ from pathlib import Path
 from datetime import datetime
 import re, uuid
 from resources import worker_count,worker_env
+from engine.formats import EXTS
 
 ROOT=Path(__file__).resolve().parent
-EXTS={".glb",".gltf",".fbx",".obj",".stl"}
 TESTED_BLENDER=(4,3)
 JOB_TIMEOUT=60*60
 

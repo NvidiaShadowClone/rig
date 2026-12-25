@@ -5,6 +5,7 @@ import json, os, queue, subprocess, sys, tempfile, threading, time, webbrowser, 
 import tkinter as tk
 from tkinter import filedialog, ttk, messagebox
 from autorig import ROOT, find_blender, model_files, run_job
+from engine.formats import LABELS, PATTERN
 
 PREFS=ROOT/'preferences.json'
 BG='#10171e'
@@ -151,7 +152,7 @@ class Quick(tk.Tk):
         scroll.pack(side='right',fill='y');self.table.pack(fill='both',expand=True)
         self.empty=tk.Frame(area,bg=CARD)
         self.label(self.empty,'Choose one character or a whole folder',13,TEXT,True).pack()
-        self.label(self.empty,'FBX    /    GLB    /    GLTF    /    OBJ    /    STL',10,MUTED).pack(pady=6)
+        self.label(self.empty,'   /   '.join(LABELS),10,MUTED).pack(pady=6)
         self.table.bind('<<TreeviewSelect>>',lambda e:self.refresh())
         self.table.bind('<Double-1>',lambda e:self.open_rig() if self.table.identify_row(e.y) else None)
         self.locked=[self.add_btn,self.dir_btn,self.engine,self.advanced_btn,self.location,*self.checks]
@@ -203,7 +204,7 @@ class Quick(tk.Tk):
         self.refresh()
 
     def pick(self):
-        if not self.busy:self.add(filedialog.askopenfilenames(filetypes=[('3D characters','*.fbx *.glb *.gltf *.obj *.stl'),('All files','*')]))
+        if not self.busy:self.add(filedialog.askopenfilenames(filetypes=[('3D characters',PATTERN),('All files','*')]))
     def pick_dir(self):
         folder=filedialog.askdirectory()
         if folder:self.add([folder])
