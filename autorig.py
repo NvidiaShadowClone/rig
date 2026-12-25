@@ -5,7 +5,7 @@ from pathlib import Path
 from datetime import datetime
 import re, uuid
 from resources import worker_count,worker_env
-from engine.formats import EXTS
+from engine.formats import EXTS,LABELS,unsupported
 
 ROOT=Path(__file__).resolve().parent
 TESTED_BLENDER=(4,3)
@@ -32,9 +32,18 @@ def model_files(paths):
     seen=set()
     for raw in paths:
         p=Path(raw).expanduser().resolve()
-        for f in sorted(p.iterdir()) if p.is_dir() else [p]:
+        found=sorted(p.iterdir()) if p.is_dir() else [p]
+        # In a folder, a .blend beside an export of the same name is its working file.
+        exported={f.stem.lower() for f in found if p!=f and f.suffix.lower() in EXTS and f.suffix.lower()!=".blend"}
+        for f in found:
+            if f.suffix.lower()==".blend" and f.stem.lower() in exported:continue
             if f.is_file() and f.suffix.lower() in EXTS and f not in seen:
                 seen.add(f); yield f
+
+def refused(paths):
+    """One plain message per unsupported type among files named directly, not found in a folder."""
+    files=[p for p in map(Path,paths) if p.is_file() and p.suffix.lower() not in EXTS]
+    return list(dict.fromkeys(map(unsupported,files)))
 
 def create_job(output,source):
     safe=re.sub(r"[^a-zA-Z0-9_-]","_",source.stem)[:60] or "character"
@@ -162,7 +171,9 @@ def main():
         launch(args.inputs); return 0
     if not args.blender or not Path(args.blender).is_file(): parser.error("Blender 4.x not found; specify --blender")
     items=list(model_files(args.inputs))
-    if not items: parser.error("No supported input files")
+    skipped=refused(args.inputs)
+    if not items: parser.error("; ".join(skipped) or "No supported input files. Supported inputs: "+", ".join(LABELS))
+    for text in skipped:print("Skipped: "+text)
     if args.markers and (len(items)!=1 or not args.markers.is_file()):parser.error("A marker document requires exactly one input and an existing JSON file")
     if args.rig=="controls" and "blend" not in args.formats:print("Note: native IK controls are available only in BLEND. Use --formats blend fbx glb to retain them.")
     args.output=args.output.resolve(); args.output.mkdir(parents=True,exist_ok=True)

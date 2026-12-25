@@ -1,5 +1,7 @@
 """Shared input list, file collection and plain error text. No Blender needed."""
-import json, struct, sys, tempfile, unittest
+import contextlib, io, json, struct, sys, tempfile, unittest
+from types import SimpleNamespace
+from unittest import mock
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -41,9 +43,37 @@ class CollectionTests(unittest.TestCase):
             (d / "UPPER.BLEND").touch()
             for skip in ("a.blend1", "a.dae", "a.txt"): (d / skip).touch()
             found = {p.name for p in autorig.model_files([d])}
-            self.assertEqual(found, {"a" + e for e in formats.EXTS} | {"UPPER.BLEND"})
+            self.assertEqual(found, {"a" + e for e in formats.EXTS if e != ".blend"} | {"UPPER.BLEND"})
             self.assertEqual(list(autorig.model_files([d / "a.vrm", d, d / "a.vrm"])).count(d / "a.vrm"), 1)
             self.assertEqual(list(autorig.model_files([d / "a.dae"])), [])
+
+    def test_folder_skips_a_blend_beside_its_export(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d).resolve()
+            for n in ("character.blend", "character.fbx", "character.glb", "alone.blend"): (d / n).touch()
+            self.assertEqual([p.name for p in autorig.model_files([d])], ["alone.blend", "character.fbx", "character.glb"])
+            named = d / "character.blend"
+            self.assertEqual(list(autorig.model_files([named])), [named])
+            self.assertIn(named, list(autorig.model_files([d, named])))
+
+    def test_only_files_named_directly_are_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            for n in ("a.dae", "b.dae", "a.glb"): (d / n).touch()
+            self.assertEqual(autorig.refused([d]), [])
+            self.assertEqual(autorig.refused([d / "a.dae", d / "b.dae", d / "a.glb"]), [formats.unsupported(d / "a.dae")])
+
+    def test_command_line_names_the_type(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "a.dae").touch(); (d / "empty").mkdir()
+            for path, start in ((d / "a.dae", "Cannot open .dae files"), (d / "empty", "No supported input files")):
+                err = io.StringIO()
+                with mock.patch.object(sys, "argv", ["autorig.py", str(path), "--blender", sys.executable]), \
+                        contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+                    autorig.main()
+                self.assertIn(start, err.getvalue())
+                self.assertIn("Supported inputs: FBX", err.getvalue())
 
 
 class ErrorTextTests(unittest.TestCase):
@@ -70,6 +100,35 @@ class ErrorTextTests(unittest.TestCase):
         self.assertIn("points only", self.problem("a.ply", head + b"end_header\nelement face 9\n"))
         self.assertIn("points only", self.problem("a.ply", head + b"element face 0\nend_header\n"))
         self.assertIn("not a valid PLY", self.problem("a.ply", b"solid"))
+
+    def test_ply_header_that_does_not_end(self):
+        head = b"ply\nformat ascii 1.0\nelement vertex 3\n"
+        self.assertIn("not a valid PLY", self.problem("a.ply", head))
+        long = head + b"comment x\n" * 1200
+        self.assertIsNone(self.problem("a.ply", long + b"element face 1\nend_header\n"))
+
+    def test_main_window_shows_new_messages_whole(self):
+        import quick
+        texts = [v for k, v in vars(formats).items() if k.startswith(("BLEND_", "USD_"))]
+        self.assertEqual(len(texts), 6)
+        for text in texts + [formats.unsupported(Path("a.dae"))]:
+            self.assertEqual(quick.guidance(text), text)
+
+    def test_ignored_blend_objects_are_named(self):
+        def thing(name, kind, instance="NONE"):
+            return SimpleNamespace(name=name, type=kind, instance_type=instance)
+        plain = [thing("body", "MESH"), thing("root", "EMPTY"), thing("lamp", "LIGHT")]
+        self.assertEqual(formats.ignored(plain), [])
+        text, = formats.ignored(plain + [thing("hair", "CURVE"), thing("boots", "EMPTY", "COLLECTION")])
+        self.assertIn("hair, boots.", text)
+        self.assertIn("and 2 more", formats.ignored([thing(str(i), "META") for i in range(7)])[0])
+
+    def test_frame_rate(self):
+        for rate in (24, 30, 60, 23.976, 29.97, .5, 48000):
+            fps, base = formats.frame_rate(rate)
+            self.assertIsInstance(fps, int)
+            self.assertTrue(1 <= fps <= 32767)
+            self.assertAlmostEqual(fps / base, rate)
 
     def test_vrm(self):
         self.assertIsNone(self.problem("a.vrm", glb({"asset": {"version": "2.0"}})))

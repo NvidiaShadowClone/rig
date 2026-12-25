@@ -3,7 +3,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
 import threading, queue, os, sys, subprocess
-from autorig import ROOT, find_blender, model_files, run_job
+from autorig import ROOT, find_blender, model_files, refused, run_job
 from engine.formats import PATTERN
 
 BG="#101715"; PANEL="#18231f"; LINE="#31443c"; FG="#e3ebe7"; MUTED="#a0b6ab"; ACCENT="#7ae5a7"
@@ -90,6 +90,8 @@ class App(tk.Tk):
         for p in model_files(paths):
             if p not in self.files:self.files.append(p);self.list.insert("end",p.name)
         self.count.set(f"{len(self.files)} models")
+        skipped=refused(paths)
+        if skipped:self.status.set(skipped[0])
     def add_files(self): self.add(filedialog.askopenfilenames(filetypes=[("3D models",PATTERN)]))
     def add_folder(self):
         f=filedialog.askdirectory()

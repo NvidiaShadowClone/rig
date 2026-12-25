@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import json, os, queue, subprocess, sys, tempfile, threading, time, webbrowser, zipfile
 import tkinter as tk
 from tkinter import filedialog, ttk, messagebox
-from autorig import ROOT, find_blender, model_files, run_job
+from autorig import ROOT, find_blender, model_files, refused, run_job
 from engine.formats import LABELS, PATTERN
 
 PREFS=ROOT/'preferences.json'
@@ -197,9 +197,11 @@ class Quick(tk.Tk):
                 self.rows[key]=Item(p,detail=f'{p.suffix[1:].upper()}   ·   {p.stat().st_size/1048576:.1f} MB')
                 self.draw(key);added.append(key)
         except OSError as exc:self.status.config(text=str(exc));self.refresh();return
+        skipped=refused(paths)
         if added:
             self.table.selection_set(added[0]);self.table.see(added[0])
-            self.status.config(text='Ready to export. Originals stay unchanged.')
+        if skipped:self.status.config(text=skipped[0])
+        elif added:self.status.config(text='Ready to export. Originals stay unchanged.')
         else:self.status.config(text='No new supported characters found.')
         self.refresh()
 
