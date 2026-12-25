@@ -41,6 +41,17 @@ The default is automatic. Jobs run one at a time. At each launch AutoRig checks 
 
 For the lightest export when working inside Blender, select BLEND alone. You can select the other formats later and use **Run again**. Keep strict checks enabled. Leave room for the output files and an additional copy when saving a ZIP. The automated checks cover finite poses. Very large textures, many animation frames, or dense geometry can still exhaust available memory. See PERFORMANCE.md for measurements and scope.
 
+## Input files
+
+AutoRig accepts FBX, GLB, GLTF, OBJ, STL, PLY, USD (`.usd`, `.usda`, `.usdc`, `.usdz`), VRM and BLEND. Sources are only read.
+
+- **PLY** needs faces; point clouds are rejected. PLY stores no units or up axis.
+- **USD** units are converted to metres. Cameras, lights and curves are ignored. A file with a skeleton follows the existing-skeleton route.
+- **VRM** is read as GLB, so a rigged VRM follows the same route as a rigged GLB. Expressions, spring bones, toon materials and licence terms are not carried into the exports.
+- **BLEND** uses the visible meshes of the active scene and does not run scripts in the file. Apply modifiers and shape keys first. A BLEND file with a skeleton is rejected; export it from Blender as FBX or GLB to keep its rig.
+
+`tests/test_more_inputs.py` needs only Python. `tests/blender_more_inputs.py` writes and imports a small file of each new type inside Blender; it has not been run yet.
+
 ## Rigging and animation support
 
 Use Auto mode and keep BLEND, FBX and GLB selected. Each run creates a new output folder. See report.json for the checks applied. Full Blender diagnostics stay in blender.log.
