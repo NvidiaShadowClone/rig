@@ -56,12 +56,17 @@ def write_report(dest,data):
         section=("<section><h2>Automatic weight refinement</h2><p>"+decision+
                  "</p><p>Edge length relative to rest. A value of 1 means unchanged length. P99 covers 99% of edges.</p>"+
                  table(["Pose","Original peak","Trial peak","Original P99","Trial P99"],changes)+"</section>")
+    try:
+        from report_mesh import section as skinned
+        skin,skin_script=skinned(dest)
+    except Exception:skin=skin_script=""
     content=f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VaultLabz AutoRig job report</title>
 <style>
 :root{{--bg:#101715;--panel:#18231f;--line:#34443c;--fg:#e3ebe7;--muted:#a4b8ae;--accent:#7ae5a7}}
 *{{box-sizing:border-box}}body{{margin:0;background:var(--bg);font:14px/1.5 system-ui,sans-serif;color:var(--fg)}}main{{max-width:1200px;margin:auto;padding:28px}}h1{{font-size:28px;margin:0 0 4px}}h2{{font-size:17px;margin:0 0 12px;color:var(--accent)}}.muted{{color:var(--muted)}}.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:22px 0}}.card,section{{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}}.card b{{display:block;font-size:25px}}.pass{{color:#7ae5a7}}.fail,.warning{{color:#ffb6a7}}section{{margin-bottom:14px;overflow:auto}}.split{{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}}table{{border-collapse:collapse;width:100%;font-size:12px}}td,th{{padding:10px;text-align:left;border-bottom:1px solid var(--line)}}th{{color:var(--muted)}}canvas{{width:100%;height:390px;background:#111c18;border-radius:8px}}input[type=range]{{width:80%;accent-color:var(--accent)}}a{{color:var(--accent)}}@media(max-width:700px){{.split{{grid-template-columns:1fr}}main{{padding:16px}}}}
 </style><main><h1>VAULTLABZ / AUTORIG</h1><div class="muted">{esc(Path(data.get("input","Job")).name)} · Local validation report</div>{notes}
 <div class="cards"><div class="card"><span class="muted">Job status</span><b class="{("pass" if status=="PASS" else "fail")}">{esc(status)}</b></div><div class="card"><span class="muted">Deform bones</span><b>{esc(fit.get("bone_count","—"))}</b></div><div class="card"><span class="muted">Control bones</span><b>{esc(controls.get("controls",0))}</b></div><div class="card"><span class="muted">Hands</span><b style="font-size:18px">{esc(hand)}</b></div><div class="card"><span class="muted">Overlap audit</span><b style="font-size:18px">{esc(audit.get("status","—"))}</b></div></div>
+{skin}
 <div class="split"><section><h2>Fitted skeletal preview</h2><canvas id="skel" width="640" height="460"></canvas><label>Orbit <input type="range" id="angle" min="-180" max="180" value="0"></label><div class="muted" id="hover">Actual fitted joint coordinates; mesh surface is not displayed.</div></section>
 <section><h2>Solver candidates</h2><p>Selected: <b>{esc(data.get("selected_method","—"))}</b></p><p>Axis normalization: {esc(orientation.get("rotated","—"))} · Time: {num(data.get("seconds","—"))} s</p><p>Manual joint hotspots: {esc(marker_count)}</p>{table(["Method","Score","Status"],rows)}</section></div>
 {section}<section><h2>Weight validation</h2>{table(["Mesh","Unweighted","Bad sums","Outside mask","Over limit","Negative","Nonfinite"],weights)}</section>
@@ -85,5 +90,5 @@ function draw(){{
  for(const b of bones){{const a=proj(b.head),z=proj(b.tail);projected.push({{a,z,name:b.name}});ctx.strokeStyle=b.region.includes(".L")?"#70e5a5":b.region.includes(".R")?"#79a8e6":"#dedf9b";ctx.lineWidth=b.region.startsWith("digit")?2:4;ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...z);ctx.stroke();ctx.fillStyle=ctx.strokeStyle;for(const p of [a,z]){{ctx.beginPath();ctx.arc(p[0],p[1],b.region.startsWith("digit")?2.5:4,0,2*Math.PI);ctx.fill()}}}}
 }}
 slider.addEventListener("input",draw);canvas.addEventListener("mousemove",e=>{{const r=canvas.getBoundingClientRect(),p=[(e.clientX-r.left)*canvas.width/r.width,(e.clientY-r.top)*canvas.height/r.height];let hit=null,minimum=12;for(const b of projected){{const dx=b.z[0]-b.a[0],dy=b.z[1]-b.a[1],f=Math.max(0,Math.min(1,((p[0]-b.a[0])*dx+(p[1]-b.a[1])*dy)/Math.max(dx*dx+dy*dy,1e-9)));const d=Math.hypot(p[0]-b.a[0]-dx*f,p[1]-b.a[1]-dy*f);if(d<minimum){{minimum=d;hit=b}}}}hover.textContent=hit?hit.name:"Actual fitted joint coordinates; mesh surface is not displayed."}});draw();
-</script></html>"""
+</script>{skin_script}</html>"""
     path=Path(dest)/"report.html";path.write_text(content,encoding="utf-8");return path
