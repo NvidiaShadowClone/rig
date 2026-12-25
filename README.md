@@ -101,6 +101,21 @@ py -3 autorig.py C:\Characters --timeout 120
 
 `--rig controls` is the default. `--rig deform` skips the native control layer, leaving a deform-only armature. Marker files apply to exactly one model. Folder processing is non-recursive and does not change inputs. Every job gets a unique directory. A Blender run that exceeds `--timeout` minutes (default 60, 0 for no limit) is stopped and reported as a failure. The CLI returns nonzero if any input is rejected.
 
+### Rigid and ignored objects
+
+Separate meshes get smooth clothing weights by default. For hats, hair, weapons and armour that must keep their shape, name the object:
+
+```powershell
+py -3 autorig.py knight.glb --list-parts
+py -3 autorig.py knight.glb --rigid Helmet=head --rigid "Sword*=hand.R" --rigid Belt --ignore Floor
+```
+
+- `--rigid OBJECT=bone` gives every vertex of the object weight 1 on that bone. Without `=bone` it uses the bone with most weight in the nearest part of the body. Finger weights count for the hand, and an object touching the same bone on both sides uses their central parent. The object is left out of body selection, height measurement and the distance limit for separate meshes.
+- `--ignore OBJECT` leaves the object out of fitting and all exports.
+- `--list-parts` prints each object with its vertex count and a suggestion, and rigs nothing. Suggestions come from common English words in the name and the distance to the body, so check them.
+
+Both options can be repeated. Names ignore case and `*` matches any text; a plain name overrides a wildcard. An unknown object or bone stops the job and lists the valid names. With several input files, the names must exist in every file. `rigid_objects` and `ignored_objects` in `report.json` record what was done. These options need separate objects; they cannot split a single joined mesh, and they do not apply to files that already have a skeleton.
+
 ## Automatic release gate for new skeletons
 
 1. Import and bake transforms, identify the body, normalize supported axis-aligned orientations and sample the surface.
@@ -142,7 +157,7 @@ py -3 tests\run_regression.py --quick --output .\regression
 blender --background --python-exit-code 1 --python tests\test_snap.py -- path\to\character.blend
 ```
 
-Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` runs inside Blender.
+Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py`, `test_launcher.py` and `test_rigid_parts.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` and `tests/blender_rigid_parts.py` run inside Blender.
 
 ### Measured 0.3.0 release results
 
