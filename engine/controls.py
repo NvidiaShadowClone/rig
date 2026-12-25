@@ -38,6 +38,13 @@ def chain_geometry(rig,upper,lower,front,kind,H):
     pole=b+normal*max(length*.65,.08*H)
     return a,b,c,chord,normal,length,pole
 
+def hinge_limits(upper_axis,lower_axis,hinge,kind):
+    """Flexion range from the bind pose. align_chain_rolls sets the hinge to
+    chord x bend, so flexing toward the pole is always a negative turn."""
+    rest_bend=math.atan2(hinge.dot(upper_axis.cross(lower_axis)),upper_axis.dot(lower_axis))
+    limit=math.radians(150 if kind=="arm" else 145)
+    return max(-math.pi,-limit-rest_bend),min(math.pi,math.radians(4)-rest_bend)
+
 def shape(name,kind,collection):
     mesh=bpy.data.meshes.new(name)
     if kind=="ring":
@@ -165,13 +172,9 @@ def build_controls(rig,height,front,meshes):
         upper_axis=unit(rig.data.bones[up].tail_local-rig.data.bones[up].head_local)
         lower_axis=unit(rig.data.bones[low].tail_local-rig.data.bones[low].head_local)
         hinge=rig.data.bones[low].matrix_local.to_3x3().col[2].normalized()
-        rest_bend=math.atan2(hinge.dot(upper_axis.cross(lower_axis)),upper_axis.dot(lower_axis))
-        sign=1. if rest_bend>=0 else -1.
         p.lock_ik_x=True;p.lock_ik_y=True;p.lock_ik_z=False
         p.use_ik_limit_z=True
-        limit=math.radians(150 if kind=="arm" else 145)
-        limits=sorted((sign*math.radians(-4)-rest_bend,sign*limit-rest_bend))
-        p.ik_min_z=max(-math.pi,limits[0]);p.ik_max_z=min(math.pi,limits[1])
+        p.ik_min_z,p.ik_max_z=hinge_limits(upper_axis,lower_axis,hinge,kind)
         ik=p.constraints.new("IK");ik.name="VaultLabz Two-Bone IK";ik.target=rig;ik.subtarget=target;ik.pole_target=rig;ik.pole_subtarget=pole
         ik.chain_count=2;ik.use_tail=True;ik.use_stretch=False;ik.use_rotation=False;ik.iterations=128;ik.influence=0.
         rot=rig.pose.bones[end].constraints.new("COPY_ROTATION");rot.name="VaultLabz End Rotation";rot.target=rig;rot.subtarget=target

@@ -68,4 +68,18 @@ class BendTests(unittest.TestCase):
         self.assertEqual(controls.facing(Vector((0, 0, 0)), -1, "arm"), 0)
 
 
+class HingeTests(unittest.TestCase):
+    def limits(self, x):
+        up, low = Vector((0, 0, -1)), Vector((x, 0, -1)).normalized()
+        return [math.degrees(a) for a in controls.hinge_limits(up, low, Vector((0, 1, 0)), "leg")]
+
+    def test_straight_limb_ignores_rounding_noise(self):
+        # Flexion toward the pole is a negative turn about chord x normal.
+        for noise in (1e-9, 0., -1e-9):
+            np.testing.assert_allclose(self.limits(noise), [-145, 4], atol=1e-4)
+
+    def test_bent_limb_limits_start_from_the_bind_pose(self):
+        np.testing.assert_allclose(self.limits(math.tan(math.radians(10))), [-135, 14], atol=1e-4)
+
+
 if __name__ == "__main__": unittest.main()
