@@ -101,3 +101,10 @@ def fit(info,v,refine=False):
     notes.update(fit_method='Measured lowered arms',profile=style,neck_fraction=float(neck),
                  width_scale=float(scale[0]),depth_scale=float(scale[1]),hand_fraction=hand,local_refinement=refine)
     return bones,notes,unit
+
+def to_chart(info,q):
+    """Inverse of the warp in fit: a body point in the canonical space of measure."""
+    _,_,center,h,scale,neck,ref,hand,target=info
+    q=(q-center)/(h*scale)
+    q[2]=np.interp(q[2],[0,hand,neck,1],[0,target,ref,1])
+    return q

@@ -13,7 +13,7 @@ from markers import load as load_markers, from_bones as marker_points, construct
 from controls import build_controls, validate_controls, CONTROL_NAMES, align_chain_rolls
 from weights import geometry_weights, sanitize, verify, normalize, smooth_series
 
-import relaxed,adaptive,refine
+import relaxed,adaptive,refine,corrections
 from surface import measures
 from seams import weld, edge_peak
 VERSION="0.7.0"
@@ -130,6 +130,7 @@ def orient_and_fit(body,data,report,orientation,hands,markers=None,marker_matrix
                 bones,notes=fit(vv,cloud@m.T)
                 if markers:
                     current=marker_points(bones);current.update({k:m@q for k,q in markers.items()});bones,notes=marker_bones(current,vv)
+            corrections.remember(bones,m,tentative=True)
             base_check=check_bones_inside(vv,t,bones,notes["height"])
             if not base_check["passed"]:raise FitError("Base bone containment failed")
         except FitError as ex:
@@ -137,7 +138,8 @@ def orient_and_fit(body,data,report,orientation,hands,markers=None,marker_matrix
             continue
         # Once body orientation is established, a hand failure must not be
         # disguised by trying a different body orientation.
-        placed=marker_points(bones) if markers else {}
+        placed=marker_points(bones)
+        corrections.remember(bones,m)
         try: bones=extend_hands(vv,t,bones,notes,hands)
         except FitError:
             report["fit"]=notes
@@ -150,6 +152,7 @@ def orient_and_fit(body,data,report,orientation,hands,markers=None,marker_matrix
                     lookup["hand."+side].head=placed["wrist."+side].copy()
                 if "palm."+side in markers:lookup["hand."+side].tail=placed["palm."+side].copy()
             notes["manual_landmarks"]=sorted(markers)
+        corrections.remember(bones,m,start=placed)
         containment=check_bones_inside(vv,t,bones,notes["height"])
         if not containment["passed"]:
             report["fit"]=notes;report["skeleton_containment"]=containment
@@ -553,11 +556,25 @@ def solve(args,report,skip):
     report["body_mesh"]=body.name
     report["mesh_stats"]=[{"name":o.name,"vertices":len(data[o][0]),"triangles":len(data[o][2])} for o in meshes]
     log("Fitting anatomical skeleton")
-    markers,marker_matrix=load_markers(args.markers,args.input) if args.markers else ({},None)
-    report["marker_mode"]={"enabled":bool(markers),"provided_count":len(markers),"provided_names":sorted(markers)}
+    fix=corrections.read(args.markers,args.input) if args.markers else None
+    markers,marker_matrix=load_markers(args.markers,args.input) if args.markers and not fix else ({},None)
+    given=fix.edited if fix else markers
+    report["marker_mode"]={"enabled":bool(given),"provided_count":len(given),"provided_names":sorted(given)}
     style=None
     measurements=[]
-    if not markers and args.hands!="required" and args.method!="heat":
+    if fix:
+        log("Edited joints: "+(", ".join(fix.edited) or "none")+("; carried along: "+", ".join(fix.carried) if fix.carried else ""))
+        if not fix.edited:report["warnings"].append("No joint in the joint file was changed; the skeleton is the one it was written from")
+        placed=corrections.rebuild(fix,v,t,args.hands,args.method,check_bones_inside,report)
+        bones,notes,containment=placed.bones,placed.notes,placed.containment
+        style,unit,chart,m=placed.style,placed.unit,placed.chart,placed.matrix
+        turned=not np.array_equal(m,np.eye(3))
+        report["orientation"]={"mode":args.orientation,"rotated":turned,"rotation_matrix":m.tolist()}
+        if turned:
+            for o,(ov,oe,ot) in list(data.items()):
+                o.data.transform(Matrix(m.tolist()).to_4x4());o.data.update()
+                data[o]=(ov@m.T,oe,ot)
+    elif not markers and args.hands!="required" and args.method!="heat":
         for m in adaptive.frames(v,args.orientation=="auto"):
             vv=v@m.T
             info=adaptive.measure(vv)
@@ -573,6 +590,7 @@ def solve(args,report,skip):
                     else:
                         bones,notes,unit=adaptive.fit(info,vv,mode=="local")
                         chart=info[1]
+                    corrections.remember(bones,m,mode,tentative=True)
                     containment=check_bones_inside(vv,t,bones,notes["height"])
                     measurements.append(dict(method=mode,inside=containment["inside_fraction"],
                         weak_segments=[n for n,k in containment["samples_inside_per_bone"].items() if k<3]))
@@ -581,6 +599,7 @@ def solve(args,report,skip):
                         skip-=1
                         continue
                     report["adaptive_solution"]=mode
+                    corrections.remember(bones,m,mode)
                     style=info[0]
                     break
                 except FitError as exc:measurements.append(dict(method=mode,reason=str(exc)))
@@ -592,7 +611,7 @@ def solve(args,report,skip):
                         data[o]=(ov@m.T,oe,ot)
                 break
     report["fitting_trials"]=measurements
-    if not style:
+    if not style and not fix:
         if report["repair_history"]:
             last=report["repair_history"][-1]
             report["review_joints"]=last["review_joints"]
@@ -823,6 +842,9 @@ def main():
     except Exception as ex:
         report["error"]=str(ex); log("REJECTED: "+str(ex)); traceback.print_exc()
     finally:
+        try:
+            if corrections.write(args.output,args.input):report["joints_file"]="joints.json"
+        except Exception as ex:report["warnings"].append("joints.json could not be written: "+str(ex))
         report["seconds"]=round(time.monotonic()-start,3)
         (args.output/"report.json").write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
     log("RESULT "+report["status"])

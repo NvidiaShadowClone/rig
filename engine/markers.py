@@ -34,7 +34,7 @@ def validate_rotation(matrix):
 def load(path,source):
     path=Path(path)
     if path.stat().st_size>100000:raise FitError("Marker document exceeds size limit")
-    obj=json.loads(path.read_text(encoding="utf-8"))
+    obj=json.loads(path.read_text(encoding="utf-8-sig"))
     if obj.get("schema")!=SCHEMA or obj.get("coordinate_space")!="imported_world":raise FitError("Unsupported marker document")
     if obj.get("source_sha256")!=source_digest(source):raise FitError("Marker document belongs to a different or modified input file")
     raw=obj.get("landmarks",{})
