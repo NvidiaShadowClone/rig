@@ -101,6 +101,19 @@ py -3 autorig.py C:\Characters --timeout 120
 
 `--rig controls` is the default. `--rig deform` skips the native control layer, leaving a deform-only armature. Marker files apply to exactly one model. Folder processing is non-recursive and does not change inputs. Every job gets a unique directory. A Blender run that exceeds `--timeout` minutes (default 60, 0 for no limit) is stopped and reported as a failure. The CLI returns nonzero if any input is rejected.
 
+## Real-world height and ground placement
+
+```powershell
+py -3 autorig.py C:\Characters\hero.glb --height 1.8 --ground
+```
+
+Every accepted job records the measured height, the lowest point and the horizontal distance of the body centre from the origin under `placement` in `report.json`, assuming one unit is one metre. A height outside 0.3 to 4 metres adds a note, not a rejection. By default nothing is moved or resized.
+
+- `--height METRES` scales the model uniformly about the origin so the body mesh has that height. It accepts values above 0 and up to 100.
+- `--ground` puts the lowest point of all meshes at zero height and centres the body mesh's bounding box over the origin. Separate shoes count; so does a prop that hangs below the feet.
+
+One matrix moves all meshes, the fitted joints and any markers. It is applied once the upright orientation is known, before the armature is created and weights are solved. Keep marker files in the original coordinates. `placement.matrix` applies after `orientation.rotation_matrix`; `placement.imported_to_output` combines both. Both options are refused for models that already have a skeleton. They are command line options only; the launchers do not show them.
+
 ## Automatic release gate for new skeletons
 
 1. Import and bake transforms, identify the body, normalize supported axis-aligned orientations and sample the surface.
@@ -142,7 +155,7 @@ py -3 tests\run_regression.py --quick --output .\regression
 blender --background --python-exit-code 1 --python tests\test_snap.py -- path\to\character.blend
 ```
 
-Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` runs inside Blender.
+Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py`, `test_real_height.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` and `tests/blender_real_height.py` run inside Blender.
 
 ### Measured 0.3.0 release results
 
