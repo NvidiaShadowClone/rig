@@ -118,6 +118,14 @@ The overlap audit tests selected distinct dominant body regions with Blender BVH
 
 Importers split vertices along UV and hard-normal seams. Weights are solved on a temporary surface where vertices at identical positions are joined, then copied to every split vertex, so seams stay closed when posed. The exported mesh keeps its vertices and UVs. A job fails if weights differ across a seam; `seams` in `report.json` records the split vertex count and the largest difference.
 
+## Floating specks and rejected models
+
+Generated meshes often contain tiny floating pieces, and one far from the body would change the measured height. Before fitting a new skeleton, a connected part is treated as debris only when its surface is at most 0.1% of the total and nothing links it to the body. Parts within 1% of the body size always count as linked, parts beyond 8.7% never do, and links can pass through other parts, such as a chain. If the specks together exceed 5% of the surface, the mesh is left as it is.
+
+Debris is not deleted. It is moved to a separate object named after the original with "floating parts" added, skipped by fitting, weighting and stretch tests, and exported with each speck fixed to its nearest bone. `floating_parts` in `report.json` gives the count. Models without debris are not changed.
+
+A rejected job whose cause is recognised has a `reason_code` and one sentence of `advice` in `report.json`. Codes: `already_rigged`, `arms_not_found`, `limbs_not_separated`, `not_upright`, `bones_outside_mesh`, `open_or_hollow_mesh`, `floating_parts`, `too_dense`, `unsupported_mesh_data`, `fingers_not_found`, `unbound_skin`, `animation_changed` and `deformation_failed`. `open_or_hollow_mesh` is used only when bones fell outside the body and more than 1% of the edges were measured as open.
+
 ## Outputs
 
 - `character.blend`: native Blender control rig and skin weights (or deform-only if chosen).
@@ -142,7 +150,7 @@ py -3 tests\run_regression.py --quick --output .\regression
 blender --background --python-exit-code 1 --python tests\test_snap.py -- path\to\character.blend
 ```
 
-Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` runs inside Blender.
+Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py`, `test_messy_meshes.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` and `tests/blender_messy_meshes.py` run inside Blender.
 
 ### Measured 0.3.0 release results
 
