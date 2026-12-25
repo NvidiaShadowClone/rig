@@ -8,7 +8,8 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 from bpy_extras import view3d_utils
 from bpy.props import EnumProperty, StringProperty
-from worker import import_model,select_body,orient_and_fit
+from worker import import_model,read_mesh,select_body,orient_and_fit
+from floating import set_aside
 from markers import LANDMARKS,LABELS,from_bones,save,load
 from fit import FitError
 
@@ -165,7 +166,9 @@ def main():
     source=args.input.resolve();output=args.output.resolve()
     meshes=import_model(source)
     if meshes is None:raise RuntimeError("Use Auto mode to preserve an existing skeleton.")
+    meshes,specks,_=set_aside(meshes,read_mesh)
     body,data=select_body(meshes)
+    data.update(specks)
     report={};suggestions={};rotation=None
     try:
         bones,notes,_=orient_and_fit(body,data,report,"auto","body")
@@ -179,7 +182,7 @@ def main():
     coll=bpy.data.collections.new("VaultLabz Joint Markers");bpy.context.scene.collection.children.link(coll)
     tree=BVHTree.FromPolygons(v.tolist(),t.tolist(),all_triangles=True)
     STATE.update(source=source,output=output,body=body,height=H,collection=coll,rotation=rotation,suggestions=suggestions,tree=tree,status=status)
-    for o in meshes:
+    for o in meshes+list(specks):
         if o!=body:o.hide_set(True)
     for k,q in suggestions.items():place(k,q)
     # A previously saved marker document may be reopened when the source hash matches.

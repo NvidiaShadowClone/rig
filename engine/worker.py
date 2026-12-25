@@ -16,6 +16,9 @@ from weights import geometry_weights, sanitize, verify, normalize, smooth_series
 import relaxed,adaptive,refine
 from surface import measures
 from seams import weld, edge_peak
+from prepare import rigid, open_edges
+from floating import set_aside, FLAG
+from reasons import explain
 VERSION="0.7.0"
 TESTED_BLENDER=(4,3)
 def log(msg): print("AUTORIG | "+msg,flush=True)
@@ -506,7 +509,7 @@ def verify_exports(stage,formats,bones,snapshot,height,controlled=False,front=-1
                         "max_bone_head_deviation":head_deviation,"max_sample_position_deviation":max_pos,
                         "max_sample_weight_l1_deviation":max_l1,"status":"PASS"}
         if controlled and f=="blend":
-            control_test=validate_controls(arm,[(o,read_mesh(o)) for o in imported],height,front,level)
+            control_test=validate_controls(arm,[(o,read_mesh(o)) for o in imported if not o.get(FLAG)],height,front,level)
             if not control_test["passed"]:raise FitError("Reimport: animation control behavior changed")
             record["control_roundtrip"]=control_test
         results.append(record)
@@ -548,7 +551,13 @@ def solve(args,report,skip):
     if meshes is None:
         from preserve import preserve
         return preserve(args,report)
+    meshes,specks,summary=set_aside(meshes,read_mesh)
+    if summary:
+        report["floating_parts"]=summary
+        report["warnings"].append(f"Ignored {summary['ignored']} small floating parts when fitting. They are still in the export, each fixed to one bone.")
+        log(f"Ignoring {summary['ignored']} small floating parts")
     body,data=select_body(meshes)
+    data.update(specks)
     v,e,t=data[body]
     report["body_mesh"]=body.name
     report["mesh_stats"]=[{"name":o.name,"vertices":len(data[o][0]),"triangles":len(data[o][2])} for o in meshes]
@@ -597,7 +606,10 @@ def solve(args,report,skip):
             last=report["repair_history"][-1]
             report["review_joints"]=last["review_joints"]
             raise FitError(last["reason"])
-        bones,notes,containment=orient_and_fit(body,data,report,args.orientation,args.hands,markers,marker_matrix)
+        try:bones,notes,containment=orient_and_fit(body,data,report,args.orientation,args.hands,markers,marker_matrix)
+        except FitError:
+            report["open_edge_fraction"]=open_edges(v,t)
+            raise
     v,e,t=data[body]
     report["fit"]=notes
     report["skeleton"]=[{"name":b.name,"parent":b.parent,"head":b.head.tolist(),"tail":b.tail.tolist(),"region":b.region} for b in bones]
@@ -747,6 +759,11 @@ def solve(args,report,skip):
         if any(q[k] for k in ("nonfinite","unweighted","bad_sums","negative","excess_influences","outside_local_mask")): raise FitError("Weight validation failed: "+o.name)
         bind(o,rig,bones,ow)
         del ow,om
+    for o in specks:
+        pv,pe,_=data[o]
+        w=rigid(pv,pe,bones)
+        report["weight_checks"][o.name]=verify(w,w>0)
+        bind(o,rig,bones,w)
     del chosen,w,mask
     log("Testing all bound meshes together")
     ok,score,records,thresholds=stress(rig,[(o,data[o]) for o in meshes],front,args.validation)
@@ -758,11 +775,11 @@ def solve(args,report,skip):
     stage=args.output/".staging"; stage.mkdir()
     try:
         log("Exporting deform-only interchange files")
-        snapshot=vertex_snapshot(meshes,bones)
-        export_files(rig,meshes,stage,args.formats,save_blend=args.rig=="deform")
+        snapshot=vertex_snapshot(meshes+list(specks),bones)
+        export_files(rig,meshes+list(specks),stage,args.formats,save_blend=args.rig=="deform")
         if args.rig=="controls":
             log("Building native IK/FK controls and calibrating poles")
-            report["control_calibration"]=build_controls(rig,notes["height"],front,meshes)
+            report["control_calibration"]=build_controls(rig,notes["height"],front,meshes+list(specks))
             log("Testing IK reaches, FK switches and bind-pose preservation")
             report["control_validation"]=validate_controls(rig,[(o,data[o]) for o in meshes],notes["height"],front,args.validation)
             if not report["control_validation"]["passed"]:raise FitError("Animation control validation failed; rig not released")
@@ -821,7 +838,10 @@ def main():
     start=time.monotonic()
     try: run(args,report)
     except Exception as ex:
-        report["error"]=str(ex); log("REJECTED: "+str(ex)); traceback.print_exc()
+        report["error"]=str(ex)
+        code,advice=explain(str(ex),report.get("open_edge_fraction",0.))
+        if code:report["reason_code"]=code;report["advice"]=advice
+        log("REJECTED: "+str(ex)); traceback.print_exc()
     finally:
         report["seconds"]=round(time.monotonic()-start,3)
         (args.output/"report.json").write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
