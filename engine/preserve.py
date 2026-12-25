@@ -73,8 +73,12 @@ def preserve(args,report):
             if args.input.suffix.lower()=='.'+f and f!='blend':
                 shutil.copyfile(args.input,path)
             elif f=='blend':
+                lost=[]
                 for img in bpy.data.images:
-                    if img.source=="FILE" and img.has_data and not img.packed_file:img.pack()
+                    if img.source!="FILE" or img.packed_file:continue
+                    try:img.pack()
+                    except RuntimeError:lost.append(img.name)
+                if lost:report['warnings'].append('Textures not found, so not stored in the BLEND: '+', '.join(lost))
                 bpy.ops.wm.save_as_mainfile(filepath=str(path),copy=True)
             elif f=='glb':
                 bpy.ops.export_scene.gltf(filepath=str(path),export_format='GLB',export_animations=True,

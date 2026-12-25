@@ -61,6 +61,15 @@ class PreserveTests(unittest.TestCase):
         self.assertNotIn("spin", note)
         self.assertEqual(self.convert("glb", "blend", actions=[run])["warnings"], [])
 
+    def test_blend_packs_unloaded_textures_and_names_missing_ones(self):
+        image = lambda name, **kw: N(name=name, source="FILE", has_data=False, packed_file=None, pack=MagicMock(**kw))
+        good, lost = image("skin.png"), image("lost.png", side_effect=RuntimeError("no file"))
+        note, = self.convert("blend", images=[lost, good])["warnings"]
+        good.pack.assert_called_once()
+        self.assertIn("lost.png", note)
+        self.assertNotIn("skin.png", note)
+
+
 class GameTests(unittest.TestCase):
     def test_importer_bone_shape_is_not_part_of_the_character(self):
         ball, body = MagicMock(type="MESH"), N(type="MESH", name="body", vertex_groups={})
