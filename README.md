@@ -139,10 +139,13 @@ The release does not include facial bones, twist chains, corrective shapes, musc
 ```powershell
 py -3 tests\run_regression.py --output .\regression
 py -3 tests\run_regression.py --quick --output .\regression
-blender --background --python-exit-code 1 --python tests\test_snap.py -- path\to\character.blend
+py -3 tests\run_regression.py --only T fingers --output .\regression
+blender --background --python-exit-code 1 --python tests\blender_snap.py -- path\to\character.blend
 ```
 
-Isolated tests that need only Python and NumPy: `test_weights.py`, `test_hands.py`, `test_markers.py`, `test_adaptive.py`, `test_refine.py`, `test_efficiency.py`, `test_recovery.py`, `test_seams.py` and `test_launcher.py` in `tests/`. Blender bundles NumPy for the engine. `tests/test_collision.py` runs inside Blender.
+Files named `tests/test_*.py` need only Python and NumPy: `py -3 -m unittest discover -s tests`. Files named `tests/blender_*.py` run inside Blender: `blender --background --python-exit-code 1 --python tests\blender_collision.py`.
+
+GitHub Actions runs both kinds on every pull request, rigs the sample characters in Blender 4.3.2 on Linux and one on Windows, and keeps the exported files for 14 days. It also tries newer Blender releases without failing the run.
 
 ### Measured 0.3.0 release results
 

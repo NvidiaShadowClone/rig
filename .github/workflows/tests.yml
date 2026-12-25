@@ -1,0 +1,143 @@
+name: tests
+
+on:
+  push:
+    # Push to try/<name> to test a branch before opening a pull request.
+    branches: [main, "try/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python ${{ matrix.python }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install --disable-pip-version-check numpy
+      - run: python -m unittest discover -s tests -v
+
+  blender:
+    name: Blender ${{ matrix.blender }} ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Only 4.3.2 is supported. Newer releases show what still has to change.
+    continue-on-error: ${{ matrix.blender != '4.3.2' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        blender: ["4.3.2"]
+        part: [scripts, bodies, layers, markers, fingers]
+        include:
+          - { blender: "4.5.18", part: bodies }
+          - { blender: "5.3.1", part: bodies }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the libraries Blender needs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 libgl1 libegl1
+      - uses: actions/cache@v6
+        id: cache
+        with:
+          path: ~/blender
+          key: blender-${{ matrix.blender }}-linux-x64
+      - name: Download Blender
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          version=${{ matrix.blender }}
+          base=https://download.blender.org/release/Blender${version%.*}
+          file=blender-$version-linux-x64.tar.xz
+          curl -fsSL --retry 3 -O "$base/$file"
+          curl -fsSL --retry 3 "$base/blender-$version.sha256" | grep " $file$" | sha256sum -c -
+          mkdir -p ~/blender && tar -xJf "$file" -C ~/blender --strip-components=1
+      - run: echo "BLENDER_PATH=$HOME/blender/blender" >> "$GITHUB_ENV"
+      - run: '"$BLENDER_PATH" --background --version'
+      - name: Run the scripts that need Blender
+        if: matrix.part == 'scripts'
+        run: |
+          failed=0
+          for script in tests/blender_*.py; do
+            # blender_snap.py needs a finished character, so it runs below.
+            [ "$script" = tests/blender_snap.py ] && continue
+            echo "::group::$script"
+            "$BLENDER_PATH" --background --python-exit-code 1 --python "$script" || { failed=1; echo "::error::$script failed"; }
+            echo "::endgroup::"
+          done
+          exit $failed
+      - name: Rig the sample characters
+        if: matrix.part != 'scripts'
+        run: |
+          case ${{ matrix.part }} in
+            bodies) cases="T A" ;;
+            layers) cases="layer rotated reverse_heading" ;;
+            markers) cases="sphere required_hands_missing manual_hotspot invalid_hotspot" ;;
+            fingers) cases="fingers" ;;
+          esac
+          python3 tests/run_regression.py --only $cases --output regression
+      - name: Match IK and FK poses
+        if: matrix.part == 'bodies'
+        run: |
+          rig=$(python3 -c "import json;print(next(c['job'] for c in json.load(open('regression/regression-summary.json')) if c['case']=='T'))")
+          "$BLENDER_PATH" --background --python-exit-code 1 --python tests/blender_snap.py -- "$rig/character.blend"
+      - uses: actions/upload-artifact@v7
+        if: always() && matrix.part != 'scripts'
+        with:
+          name: rigs-${{ matrix.blender }}-${{ matrix.part }}
+          path: regression
+          retention-days: 14
+
+  windows:
+    name: Blender 4.3.2 on Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/cache@v6
+        id: cache
+        with:
+          path: C:/blender
+          key: blender-4.3.2-windows-x64
+      - name: Download Blender
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          file=blender-4.3.2-windows-x64.zip
+          curl -fsSL --retry 3 -O "https://download.blender.org/release/Blender4.3/$file"
+          curl -fsSL --retry 3 https://download.blender.org/release/Blender4.3/blender-4.3.2.sha256 | tr -d '\r' | grep " $file$" | sha256sum -c -
+          7z x -bso0 -bsp0 "$file" -oC:/unpacked
+          mv C:/unpacked/blender-4.3.2-windows-x64 C:/blender
+      - name: Rig one character from a folder with spaces and accents
+        env:
+          BLENDER_PATH: C:/blender/blender.exe
+        run: |
+          mkdir -p "$RUNNER_TEMP/Mis personajes é"
+          cp examples/mannequin_T.glb "$RUNNER_TEMP/Mis personajes é/héroe 1.glb"
+          python autorig.py "$RUNNER_TEMP/Mis personajes é/héroe 1.glb" --output "$RUNNER_TEMP/rigs é"
+          cp -r "$RUNNER_TEMP/rigs é" regression
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: rigs-windows
+          path: regression
+          retention-days: 14
