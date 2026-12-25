@@ -16,6 +16,8 @@ from weights import geometry_weights, sanitize, verify, normalize, smooth_series
 import relaxed,adaptive,refine
 from surface import measures
 from seams import weld, edge_peak
+import twist
+from twist_rig import add_twist_bones, add_twist_constraints
 VERSION="0.7.0"
 TESTED_BLENDER=(4,3)
 def log(msg): print("AUTORIG | "+msg,flush=True)
@@ -458,6 +460,8 @@ def verify_exports(stage,formats,bones,snapshot,height,controlled=False,front=-1
             while p and not p.use_deform:p=p.parent
             actual[b.name]=p.name if p else None
         if actual!=expected: raise FitError("Reimport: hierarchy mismatch in "+f)
+        if f=="blend" and sum(c.type=="TRANSFORM" for p in arm.pose.bones for c in p.constraints)!=sum(b.name in twist.LEAVES for b in bones):
+            raise FitError("Reimport: twist constraints missing")
         if controlled and f=="blend":
             controls={b.name for b in arm.data.bones if not b.use_deform}
             if controls!=set(CONTROL_NAMES):raise FitError("Reimport: missing or deforming controls")
@@ -547,6 +551,7 @@ def solve(args,report,skip):
     meshes=import_model(args.input)
     if meshes is None:
         from preserve import preserve
+        if args.twist:report["warnings"].append("Twist bones were not added because the existing skeleton is preserved.")
         return preserve(args,report)
     body,data=select_body(meshes)
     v,e,t=data[body]
@@ -748,6 +753,22 @@ def solve(args,report,skip):
         bind(o,rig,bones,ow)
         del ow,om
     del chosen,w,mask
+    if args.twist:
+        log("Splitting limb weights onto twist bones")
+        bones=add_twist_bones(rig,bones)
+        for o in meshes:
+            ov=data[o][0]
+            w=dense_rows(vertex_snapshot([o],bones)[1],np.arange(len(ov)),len(bones))
+            w=twist.split(w,ov,bones)
+            q=verify(w,np.ones(w.shape,bool))
+            if any(q[k] for k in ("nonfinite","unweighted","bad_sums","negative","excess_influences")): raise FitError("Twist weights are invalid: "+o.name)
+            q["outside_local_mask"]=report["weight_checks"][o.name]["outside_local_mask"]
+            report["weight_checks"][o.name]=q
+            report["seams"][o.name]=check_seams(o,weld(ov),w)
+            bind(o,rig,bones,w)
+        del w
+        report["skeleton"]=[{"name":b.name,"parent":b.parent,"head":b.head.tolist(),"tail":b.tail.tolist(),"region":b.region} for b in bones]
+        notes["bone_count"]=len(bones)
     log("Testing all bound meshes together")
     ok,score,records,thresholds=stress(rig,[(o,data[o]) for o in meshes],front,args.validation)
     report["final_pose_tests"]=records; report["final_score"]=score
@@ -755,6 +776,9 @@ def solve(args,report,skip):
     log("Auditing posed cross-region overlaps")
     report["overlap_audit"]=audit(rig,body,v,joined.triangles(t),primary,bones,front,pose_set,poses,evaluated,args.collision)
     if not report["overlap_audit"]["passed"]:raise FitError("Strict cross-region overlap audit failed")
+    if args.twist:
+        report["twist"]={"bones":add_twist_constraints(rig),"note":twist.NOTE}
+        report["warnings"].append(twist.NOTE)
     stage=args.output/".staging"; stage.mkdir()
     try:
         log("Exporting deform-only interchange files")
@@ -804,6 +828,7 @@ def main():
     parser.add_argument("--collision",choices=["report","strict","off"],default="strict")
     parser.add_argument("--markers",type=Path)
     parser.add_argument("--rig",choices=["controls","deform"],default="controls")
+    parser.add_argument("--twist",action="store_true")
     args=parser.parse_args(sys.argv[sys.argv.index("--")+1:])
     args.input=args.input.resolve(); args.output=args.output.resolve()
     args.formats=list(dict.fromkeys(args.formats))
@@ -814,6 +839,7 @@ def main():
             "limits":["Finger articulation requires separated digit contours. No jaw, eye or twist bones.",
                       "Numeric deformation checks are not anatomical certification.",
                       "Limited cross-region overlap audit; full self-intersection and cloth penetration are not verified."]}
+    if args.twist:report["limits"][0]=report["limits"][0].replace("No jaw, eye or twist bones","No jaw or eye bones")
     report["blender_version"]=bpy.app.version_string
     if bpy.app.version[:2]!=TESTED_BLENDER:
         report["warnings"].append("Tested with Blender %d.%d only; this job used "%TESTED_BLENDER+bpy.app.version_string)

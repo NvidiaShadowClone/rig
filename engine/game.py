@@ -4,9 +4,11 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import bpy,numpy as np
 from fit import Bone
+from twist import LEAVES,engine_name
 from worker import export_files,vertex_snapshot,verify_exports
 
 def mapped(n,target):
+    if n in LEAVES:return engine_name(mapped(n.replace("_twist",""),target),target)
     core={'pelvis':'Hips','spine':'Spine','chest':'Chest','neck':'Neck','head':'Head'}
     limb={'thigh':'UpperLeg','shin':'LowerLeg','foot':'Foot','toe':'Toes','clavicle':'Shoulder',
           'upper_arm':'UpperArm','forearm':'LowerArm','hand':'Hand'}
@@ -41,7 +43,7 @@ def convert(source,target,dest):
     objects=bpy.context.scene.objects
     rig,=[o for o in objects if o.type=='ARMATURE']
     meshes=[o for o in objects if o.type=='MESH']
-    if rig.animation_data or len(rig.data.bones) not in (21,51):raise ValueError('Select a newly generated rig')
+    if rig.animation_data or len(rig.data.bones)-sum(b.name in LEAVES for b in rig.data.bones) not in (21,51):raise ValueError('Select a newly generated rig')
     names={b.name:mapped(b.name,target) for b in rig.data.bones}
     if len(set(names.values()))!=len(names):raise ValueError('Ambiguous bone mapping')
     for old,new in names.items():
