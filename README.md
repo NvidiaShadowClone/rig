@@ -6,7 +6,7 @@ Offline humanoid rigging with automatic skeleton fitting, skin weighting, animat
 
 1. Extract the entire ZIP to a writable folder. Install Blender 4.3.2 and Python 3.10 or later with Tkinter. Neither program is bundled.
 2. On Windows double-click Launch_AutoRig.bat. You can also drop models on the BAT file. On macOS or Linux run python3 autorig.py --gui from the extracted folder.
-3. Choose **Add characters** or **Add folder**. A folder adds the supported models directly inside it. If prompted, select your Blender executable.
+3. Choose **Add characters** or **Add folder**. A folder adds the supported models directly inside it, except a BLEND file that sits beside another model of the same name. If prompted, select your Blender executable.
 4. Click **Export rigs**. The default settings write BLEND, FBX and GLB to separate job folders in output. Change folder and format selections are saved in preferences.json when writable. Source files are left alone.
 5. Select a ready row and use **Open in Blender**, **Open folder**, **Report** or **Save ZIP**. Once every row is ready, **Save all as ZIP** collects every character. ZIPs contain the exports only. Keep external textures with the original model when needed.
 
@@ -45,10 +45,12 @@ For the lightest export when working inside Blender, select BLEND alone. You can
 
 AutoRig accepts FBX, GLB, GLTF, OBJ, STL, PLY, USD (`.usd`, `.usda`, `.usdc`, `.usdz`), VRM and BLEND. Sources are only read.
 
+**PLY, USD, VRM and BLEND input is new and has not been run in Blender yet.** Check the size, pose and animation speed of the result.
+
 - **PLY** needs faces; point clouds are rejected. PLY stores no units or up axis.
-- **USD** units are converted to metres. Cameras, lights and curves are ignored. A file with a skeleton follows the existing-skeleton route.
+- **USD** units are converted to metres, and a rigged file keeps its own frame rate. The file is rejected if Blender cannot read these values. Cameras, lights and curves are ignored. A file with a skeleton follows the existing-skeleton route.
 - **VRM** is read as GLB, so a rigged VRM follows the same route as a rigged GLB. Expressions, spring bones, toon materials and licence terms are not carried into the exports.
-- **BLEND** uses the visible meshes of the active scene and does not run scripts in the file. Apply modifiers and shape keys first. A BLEND file with a skeleton is rejected; export it from Blender as FBX or GLB to keep its rig.
+- **BLEND** uses the visible meshes of the active scene and does not run scripts in the file. The scene unit scale is applied. Visible curves, text, metaballs and instances are left out, and the report names them. Apply modifiers and shape keys first. A BLEND file with a skeleton is rejected; export it from Blender as FBX or GLB to keep its rig. When a folder is added, a BLEND file beside another model of the same name is skipped; add it directly to use it.
 
 `tests/test_more_inputs.py` needs only Python. `tests/blender_more_inputs.py` writes and imports a small file of each new type inside Blender; it has not been run yet.
 
