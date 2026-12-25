@@ -39,6 +39,7 @@ def write_report(dest,data):
         control_rows.append(f'<tr><td>{esc(q["name"])}</td><td>{num(error)}</td><td class="{("pass" if q["passed"] else "fail")}">{("PASS" if q["passed"] else "FAIL")}</td></tr>')
     skeleton=json.dumps(data.get("skeleton",[]),allow_nan=False).replace("<","\\u003c")
     warnings=[data.get("error")] if data.get("error") else []
+    if data.get("advice") not in (None,data.get("error")):warnings.append(data["advice"])
     warnings+=data.get("warnings",[])
     notes=''.join(f'<p class="warning">{esc(x)}</p>' for x in warnings)
     section=""

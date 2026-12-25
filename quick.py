@@ -5,6 +5,7 @@ import json, os, queue, subprocess, sys, tempfile, threading, time, webbrowser, 
 import tkinter as tk
 from tkinter import filedialog, ttk, messagebox
 from autorig import ROOT, find_blender, model_files, run_job
+from engine.reasons import explain
 
 PREFS=ROOT/'preferences.json'
 BG='#10171e'
@@ -27,20 +28,7 @@ class Item:
     note:str=''
 
 def guidance(reason):
-    low=reason.lower()
-    if reason.startswith("Check ") and " during " in reason:return reason
-    for terms,tip in [
-        (('orientation','containment','external bone','upright','arm not extended'),'Try an upright A or T pose, or place joints in Advanced.'),
-        (('skin','deformation','overlap','control validation'),'Separate touching limbs and check joint placement in Advanced.'),
-        (('digit','finger'),'Choose Body in Advanced for a single bone per hand.'),
-        (('animation changed','duration changed'),'Keep the original clip. Retry with BLEND only.'),
-        (('unbound','no skinned'),'Check that the mesh is bound to a single skeleton.'),
-        (('blender exited','permission denied'),'Check Blender and folder permissions. See the job log for details.'),
-        (('time limit',),'Blender took too long. Try fewer vertices, or --timeout on the command line.'),
-        (('vertex limit',),'Reduce the mesh to fewer than 300,000 vertices.'),
-        (('no space',),'Free up disk space or choose a different output folder.')]:
-        if any(key in low for key in terms):return tip
-    return reason[:98] or 'Check the model and retry.'
+    return explain(reason)[1] or reason[:98] or 'Check the model and retry.'
 
 def package(items,target):
     """Write to a sibling temporary file so cancellation cannot spoil an old ZIP."""
@@ -374,7 +362,7 @@ class Quick(tk.Tk):
                 elif cancelled:
                     i.state='Stopped';i.detail='Ready to retry'
                 else:
-                    i.state='Review';i.detail='Select for next steps';i.note=guidance(data.get('error',''))
+                    i.state='Review';i.detail='Select for next steps';i.note=data.get('advice') or guidance(data.get('error',''))
                 self.progress.config(value=n);self.draw(k);self.refresh()
             elif kind=='done':
                 self.busy=False;self.cancel.pack_forget()
