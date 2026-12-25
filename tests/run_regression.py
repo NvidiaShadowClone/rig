@@ -8,6 +8,7 @@ p=argparse.ArgumentParser(description=__doc__)
 p.add_argument("--blender",default=find_blender())
 p.add_argument("--output",type=Path,default=ROOT/"regression-output")
 p.add_argument("--quick",action="store_true",help="Skip the denser 51-bone fixture")
+p.add_argument("--only",nargs="+",metavar="CASE",help="Run only these cases")
 args=p.parse_args()
 if not args.blender:p.error("Blender executable not found")
 cases=[("T",ROOT/"examples/mannequin_T.glb","auto",21,True),
@@ -21,6 +22,10 @@ if not args.quick:cases.append(("fingers",ROOT/"examples/mannequin_fingers.glb",
 cases=[(*c,None) for c in cases]
 cases.append(("manual_hotspot",ROOT/"examples/mannequin_T.glb","auto",21,True,ROOT/"examples/markers/mannequin_T.adjusted.json"))
 cases.append(("invalid_hotspot",ROOT/"examples/mannequin_T.glb","auto",0,False,ROOT/"tests/fixtures/invalid_marker.json"))
+if args.only:
+    unknown=set(args.only)-{c[0] for c in cases}
+    if unknown:p.error("Unknown case: "+", ".join(sorted(unknown)))
+    cases=[c for c in cases if c[0] in args.only]
 summary=[]
 for name,source,hands,n,expect,markers in cases:
     print("CASE",name,flush=True)
