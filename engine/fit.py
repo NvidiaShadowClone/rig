@@ -29,6 +29,27 @@ def sampled_surface(vertices, triangles, count=60000):
     r[r.sum(axis=1)>1] = 1-r[r.sum(axis=1)>1]
     return pick[:,0]+r[:,0,None]*(pick[:,1]-pick[:,0])+r[:,1,None]*(pick[:,2]-pick[:,0])
 
+def set_bends(bones,H,front,keep=()):
+    """Give knees a slight forward and elbows a slight backward rest bend.
+
+    IK bends a limb the way it already leans, and slice noise can lean it either
+    way. Joints in keep stay put; those that lean wrong are returned second."""
+    table={b.name:b for b in bones};moved=[];wrong=[]
+    for joint,up,low,aim,size in (("knee","thigh","shin",front,.01),("elbow","upper_arm","forearm",-front,.005)):
+        for s in ("L","R"):
+            upper,lower=table[f"{up}.{s}"],table[f"{low}.{s}"]
+            a,b,c=upper.head,lower.head,lower.tail
+            line=(c-a)/max(np.linalg.norm(c-a),1e-12)
+            want=np.array([0.,aim,0.]);want-=line*(want@line)
+            if np.linalg.norm(want)<.1:continue
+            want/=np.linalg.norm(want)
+            lean=(b-a)-line*((b-a)@line);n=np.linalg.norm(lean)
+            if n>.001*H and lean@want>.5*n:continue
+            if f"{joint}.{s}" in keep:wrong.append(f"{joint}.{s}");continue
+            p=b-lean+want*size*H
+            upper.tail=p.copy();lower.head=p.copy();moved.append(f"{joint}.{s}")
+    return moved,wrong
+
 def fit(vertices, surface):
     v=np.asarray(vertices,dtype=float)
     s=np.asarray(surface,dtype=float)
