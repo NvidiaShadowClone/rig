@@ -58,9 +58,13 @@ def state(rig, body):
             [g.name for g in body.vertex_groups], sorted(p.name for p in rig.pose.bones))
 
 
-def glb_joints(path):
+def glb_document(path):
     data = path.read_bytes()
-    doc = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
+    return json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
+
+
+def glb_joints(path):
+    doc = glb_document(path)
     return {doc["nodes"][j]["name"] for skin in doc["skins"] for j in skin["joints"]}
 
 
@@ -110,6 +114,19 @@ def main():
         except OSError:
             check(state(rig, body) == before, "native names restored after a failed export")
 
+        body.name = "Head"
+        stage = folder / "head_mesh"
+        stage.mkdir()
+        snapshot = vertex_snapshot([body], full_bones)
+        moved = export_files(rig, [body], stage, ["blend", "fbx", "glb"], names=names("unity"))
+        check(moved == {"Head": "Head_mesh"} and body.name == "Head" and state(rig, body) == before, "mesh named Head is renamed only for the export")
+        nodes = [n["name"] for n in glb_document(stage / "character.glb")["nodes"]]
+        check(nodes.count("Head") == 1 and "Head_mesh" in nodes, "GLB node names do not clash")
+        verify_exports(stage, ["fbx"], full_bones, snapshot, height, names=names("unity"))
+        check([o.name for o in bpy.context.scene.objects if o.type == "MESH"] == ["Head_mesh"], "FBX mesh name does not clash")
+
+        rig, body = character(full_bones, height)
+        before = state(rig, body)
         clash = names("unity")
         clash["hand.R"] = clash["hand.L"]
         try:
@@ -128,6 +145,8 @@ def main():
         check(kept["bone_names"] == {"scheme": "source", "requested": "unity"}, "preserved rig is reported as not renamed")
         check(any("unity names were not applied" in w for w in kept["warnings"]), "preserved rig warns")
         check(glb_joints(folder / "kept" / "character.glb") == joints, "preserved rig keeps its names")
+        plain = worker(folder / "job" / "character.glb", folder / "plain", "--formats", "glb")
+        check(plain["bone_names"] == {"scheme": "source", "requested": "autorig"}, "preserved rig without --names is reported as source")
     print("Bone name checks passed", flush=True)
 
 

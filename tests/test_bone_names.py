@@ -1,7 +1,7 @@
 """Engine bone names for FBX and GLB. No Blender needed."""
-import ast, sys, tempfile, unittest
+import argparse, ast, sys, tempfile, unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "engine")]
 import autorig
@@ -192,6 +192,80 @@ class RenameTests(unittest.TestCase):
         mesh.name = "head"
         with renamed(rig, [mesh], table) as moved:
             self.assertEqual((mesh.name, moved), ("head", {}))
+
+
+class WorkerTests(unittest.TestCase):
+    """Worker code with Blender replaced by stand-ins. Real exports need blender_bone_names.py."""
+    def setUp(self):
+        fakes = {m: MagicMock() for m in ("bpy", "mathutils", "mathutils.kdtree", "mathutils.bvhtree", "preserve")}
+        # patch.dict also forgets the engine modules imported here against the stand-ins.
+        patcher = patch.dict(sys.modules, fakes)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        import worker
+        self.worker = worker
+
+    def args(self, folder, **changes):
+        return argparse.Namespace(**{**dict(input=Path("a.obj"), output=Path(folder), formats=["blend", "fbx", "glb"],
+                                            names="unity", rig="deform", validation="strict"), **changes})
+
+    def test_rigged_input_is_reported_as_source(self):
+        for scheme, warnings in (("autorig", 0), ("unity", 1)):
+            report = {"warnings": [], "bone_names": {"scheme": scheme}}
+            with patch.object(self.worker, "import_model", return_value=None):
+                self.worker.solve(self.args("out", names=scheme), report, 0)
+            self.assertEqual(report["bone_names"], {"scheme": "source", "requested": scheme})
+            self.assertEqual(len(report["warnings"]), warnings)
+
+    def finish(self, folder, verify, **changes):
+        """Run the last part of solve(), from the export on, as it stands in worker.py."""
+        solve = next(n for n in ast.parse((ROOT / "engine" / "worker.py").read_text(encoding="utf-8")).body
+                     if isinstance(n, ast.FunctionDef) and n.name == "solve")
+        first = max(i for i, n in enumerate(solve.body) if isinstance(n, ast.Try))
+        args = self.args(folder, **changes)
+        rig, mesh = scene(names("autorig"), True)
+        mesh.name = "Head"
+        stage = Path(folder) / ".staging"
+        stage.mkdir()
+        report = {"status": "FAIL", "warnings": [], "bone_names": {"scheme": args.names}}
+        ops = self.worker.bpy.ops
+        def write(filepath, **_):
+            Path(filepath).write_text(mesh.name + " " + " ".join(b.name for b in rig.data.bones), encoding="utf-8")
+        ops.wm.save_as_mainfile.side_effect = ops.export_scene.fbx.side_effect = ops.export_scene.gltf.side_effect = write
+        rig.select_set = mesh.select_set = lambda on: None
+        scope = dict(vars(self.worker), args=args, report=report, stage=stage, rig=rig, meshes=[mesh], front=-1,
+                     bones=[Bone(n, 0, 0, None, "") for n in names("autorig")], notes={"height": 1.},
+                     vertex_snapshot=MagicMock(), verify_exports=verify)
+        try:
+            exec(compile(ast.Module(solve.body[first:], []), "worker.py", "exec"), scope)
+        finally:
+            self.report = report
+        return report
+
+    def test_export_renames_and_reports(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report = self.finish(folder, MagicMock(return_value=[]))
+            text = {f: (Path(folder) / ("character." + f)).read_text(encoding="utf-8").split() for f in ("blend", "fbx", "glb")}
+        self.assertEqual(text["blend"], ["Head", *names("autorig").values()])
+        self.assertEqual(text["fbx"], ["Head_mesh", *names("unity").values()])
+        self.assertEqual(text["glb"], text["fbx"])
+        self.assertEqual(report["status"], "PASS")
+        self.assertEqual(report["bone_names"], {"scheme": "unity", "files": ["character.fbx", "character.glb"],
+                                                "map": names("unity"), "renamed_objects": {"Head": "Head_mesh"}})
+        self.assertIn("Head to Head_mesh", report["warnings"][0])
+
+    def test_rejected_job_lists_no_renamed_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaises(RuntimeError):
+                self.finish(folder, MagicMock(side_effect=RuntimeError("rejected")))
+            self.assertEqual(list(Path(folder).iterdir()), [])
+        self.assertEqual(self.report["bone_names"], {"scheme": "unity"})
+
+    def test_blend_only_job_warns(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report = self.finish(folder, MagicMock(return_value=[]), formats=["blend"])
+        self.assertEqual(report["bone_names"]["files"], [])
+        self.assertIn("BLEND keeps", report["warnings"][0])
 
 
 class LauncherTests(unittest.TestCase):

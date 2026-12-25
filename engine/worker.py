@@ -396,7 +396,7 @@ def export_files(rig,meshes,stage,formats,save_blend=True,names={}):
         except RuntimeError: pass
         bpy.ops.wm.save_as_mainfile(filepath=str(stage/"character.blend"))
     # The .blend keeps the native names because its controls depend on them.
-    with naming.renamed(rig,meshes,names):
+    with naming.renamed(rig,meshes,names) as objects:
         bpy.context.view_layer.update()
         if "fbx" in formats:
             bpy.ops.export_scene.fbx(filepath=str(stage/"character.fbx"),use_selection=True,add_leaf_bones=False,
@@ -407,6 +407,7 @@ def export_files(rig,meshes,stage,formats,save_blend=True,names={}):
         p=stage/("character."+f)
         if f=="blend" and not save_blend:continue
         if not p.exists() or p.stat().st_size==0: raise RuntimeError("Export missing: "+f)
+    return objects
 
 def vertex_snapshot(objects,bones):
     byname={b.name:i for i,b in enumerate(bones)}
@@ -553,9 +554,9 @@ def solve(args,report,skip):
     meshes=import_model(args.input)
     if meshes is None:
         from preserve import preserve
+        report["bone_names"]={"scheme":"source","requested":args.names}
         if args.names!="autorig":
             report["warnings"].append("Existing skeleton preserved. Its bones keep their own names; "+args.names+" names were not applied.")
-            report["bone_names"]={"scheme":"source","requested":args.names}
         return preserve(args,report)
     body,data=select_body(meshes)
     v,e,t=data[body]
@@ -769,11 +770,7 @@ def solve(args,report,skip):
         log("Exporting deform-only interchange files")
         snapshot=vertex_snapshot(meshes,bones)
         names=naming.names(args.names)
-        export_files(rig,meshes,stage,args.formats,save_blend=args.rig=="deform",names=names)
-        if args.names!="autorig":
-            report["bone_names"].update(files=["character."+f for f in args.formats if f!="blend"],
-                                        map={b.name:names.get(b.name,b.name) for b in bones})
-            if args.formats==["blend"]:report["warnings"].append("BLEND keeps the native bone names; add FBX or GLB to export "+args.names+" names.")
+        objects=export_files(rig,meshes,stage,args.formats,save_blend=args.rig=="deform",names=names)
         if args.rig=="controls":
             log("Building native IK/FK controls and calibrating poles")
             report["control_calibration"]=build_controls(rig,notes["height"],front,meshes)
@@ -804,6 +801,13 @@ def solve(args,report,skip):
         shutil.rmtree(stage,ignore_errors=True)
         for f in args.formats: (args.output/("character."+f)).unlink(missing_ok=True)
         raise
+    if args.names!="autorig":
+        files=["character."+f for f in args.formats if f!="blend"]
+        report["bone_names"].update(files=files,map={b.name:names.get(b.name,b.name) for b in bones})
+        if not files:report["warnings"].append("BLEND keeps the native bone names; add FBX or GLB to export "+args.names+" names.")
+        elif objects:
+            report["bone_names"]["renamed_objects"]=objects
+            report["warnings"].append("Objects named like a bone were renamed in FBX and GLB: "+", ".join(a+" to "+b for a,b in objects.items())+".")
     report["status"]="PASS"; report["exports"]=["character."+f for f in args.formats]
 
 def main():
