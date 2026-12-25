@@ -9,7 +9,7 @@ from mathutils.kdtree import KDTree
 from fit import fit, sampled_surface, set_bends, FitError
 from hands import extend_hands, DIGITS
 from collisions import audit
-from markers import load as load_markers, from_bones as marker_points, construct as marker_bones, LANDMARKS, orientation_from_landmarks
+from markers import load as load_markers, from_bones as marker_points, construct as marker_bones, LANDMARKS, orientation_from_landmarks, snap_rotation
 from controls import build_controls, validate_controls, CONTROL_NAMES, align_chain_rolls
 from weights import geometry_weights, sanitize, verify, normalize, smooth_series
 
@@ -102,14 +102,16 @@ def orient_and_fit(body,data,report,orientation,hands,markers=None,marker_matrix
     markers=markers or {}
     full=set(markers)==set(LANDMARKS)
     if full:
-        matrices=[np.eye(3) if orientation=="preserve" else (marker_matrix if marker_matrix is not None else orientation_from_landmarks(markers))]
+        matrices=[np.eye(3) if orientation=="preserve" else (marker_matrix if marker_matrix is not None else snap_rotation(orientation_from_landmarks(markers)))]
+    elif orientation=="auto" and marker_matrix is not None:matrices=[marker_matrix,np.eye(3)]
     else:matrices=[np.eye(3)]
     if orientation=="auto" and not full:
         for perm in itertools.permutations(range(3)):
             for signs in itertools.product((1.,-1.),repeat=3):
                 m=np.eye(3)[list(perm)]*np.array(signs)[:,None]
                 if np.linalg.det(m)>.5 and not np.array_equal(m,np.eye(3)):matrices.append(m)
-        matrices[1:]=sorted(matrices[1:],key=lambda m:-np.trace(m))
+        first=len(matrices)-23
+        matrices[first:]=sorted(matrices[first:],key=lambda m:-np.trace(m))
     if not markers and orientation=="auto":
         matrices.extend(list(adaptive.frames(v))[1:])
     attempts=[]; report["orientation_attempts"]=attempts

@@ -67,6 +67,14 @@ def orientation_from_landmarks(p):
     x=unit(x-z*np.dot(z,x));y=unit(np.cross(z,x))
     return validate_rotation(np.stack((x,y,z)))
 
+def snap_rotation(m,degrees=10):
+    """Use the nearest axis-aligned rotation when hand placement explains the difference."""
+    near=np.zeros((3,3))
+    for i in np.argsort(-np.abs(m).max(1)):
+        j=np.argmax(np.abs(m[i])*(np.abs(near).sum(0)==0));near[i,j]=np.sign(m[i,j])
+    angle=np.degrees(np.arccos(np.clip((np.trace(m@near.T)-1)/2,-1,1)))
+    return near if np.linalg.det(near)>0 and angle<=degrees else m
+
 def construct(points,vertices,relaxed=False):
     """Construct 21 connected deform bones; reject incompatible marker placements."""
     missing=set(LANDMARKS)-set(points)
