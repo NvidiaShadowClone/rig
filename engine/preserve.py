@@ -44,6 +44,13 @@ def inspect_scene():
     if not all(np.isfinite(a).all() for a in samples):raise FitError('Nonfinite skin coordinates.')
     return bones,count,(start,end),samples
 
+def other_clips():
+    """Skeleton actions besides the active one, which is the only one converted."""
+    rig=next(a for a in bpy.context.scene.objects if a.type=='ARMATURE')
+    active=rig.animation_data and rig.animation_data.action
+    return sorted(a.name for a in bpy.data.actions if a!=active and
+                  any(c.data_path.startswith('pose.bones') for c in getattr(a,'fcurves',())))
+
 def preserve(args,report):
     if args.markers or args.hands=='required':
         raise FitError('Existing skeleton detected. Use auto hand detail and remove marker overrides to preserve it.')
@@ -54,6 +61,9 @@ def preserve(args,report):
     if size<1e-7:raise FitError('Empty skin bounds')
     report.update(selected_method='Preserve source skeleton and animation',fit={'bone_count':len(bones)},
                   source_frames=span,export_verification=[])
+    converted=[f.upper() for f in args.formats if f!='blend' and args.input.suffix.lower()!='.'+f]
+    clips=other_clips() if converted else []
+    if clips:report['warnings'].append('The converted '+' and '.join(converted)+' contains only the active animation. Left out: '+', '.join(clips))
     stage=args.output/'.staging';stage.mkdir()
     names=['character.'+f for f in args.formats]
     try:

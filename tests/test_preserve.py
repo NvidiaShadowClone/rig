@@ -53,6 +53,14 @@ class PreserveTests(unittest.TestCase):
         options = bpy.ops.export_scene.fbx.call_args.kwargs
         self.assertEqual((options.get("path_mode"), options.get("embed_textures")), ("COPY", True))
 
+    def test_left_out_clips_are_named(self):
+        run = N(name="run", fcurves=[N(data_path='pose.bones["hip"].location')])
+        cube = N(name="spin", fcurves=[N(data_path="location")])
+        note, = self.convert("fbx", "blend", actions=[run, cube])["warnings"]
+        self.assertIn("run", note)
+        self.assertNotIn("spin", note)
+        self.assertEqual(self.convert("glb", "blend", actions=[run])["warnings"], [])
+
 class GameTests(unittest.TestCase):
     def test_importer_bone_shape_is_not_part_of_the_character(self):
         ball, body = MagicMock(type="MESH"), N(type="MESH", name="body", vertex_groups={})
