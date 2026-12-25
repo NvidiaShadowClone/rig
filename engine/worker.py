@@ -13,7 +13,7 @@ from markers import load as load_markers, from_bones as marker_points, construct
 from controls import build_controls, validate_controls, CONTROL_NAMES, align_chain_rolls
 from weights import geometry_weights, sanitize, verify, normalize, smooth_series
 
-import relaxed,adaptive,refine,loaders,formats
+import relaxed,adaptive,refine,loaders
 from surface import measures
 from seams import weld, edge_peak
 import naming
@@ -28,14 +28,17 @@ def read_mesh(obj):
     t=np.empty(len(mesh.loop_triangles)*3,dtype=np.int32); mesh.loop_triangles.foreach_get("vertices",t)
     return a.reshape(-1,3).astype(float),e.reshape(-1,2),t.reshape(-1,3)
 
-def import_model(path):
+def import_model(path,warnings=None):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     ext=path.suffix.lower()
     if ext in (".glb",".gltf"): bpy.ops.import_scene.gltf(filepath=str(path))
     elif ext==".fbx": bpy.ops.import_scene.fbx(filepath=str(path),use_anim=True,use_image_search=False)
     elif ext==".obj": bpy.ops.wm.obj_import(filepath=str(path))
     elif ext==".stl": bpy.ops.wm.stl_import(filepath=str(path))
-    else: loaders.load(path)
+    else:
+        found=loaders.load(path)
+        # A repair can import the same file again.
+        if warnings is not None: warnings.extend(w for w in found if w not in warnings)
     if any(o.type=="ARMATURE" for o in bpy.context.scene.objects):
         return None
     meshes=[o for o in bpy.context.scene.objects if o.type=="MESH" and len(o.data.vertices)]
@@ -551,8 +554,7 @@ def solve(args,report,skip):
     from preserve import digest
     if args.input.suffix.lower() in ('.fbx','.glb') and args.input.suffix.lower()[1:] in args.formats:
         args.original_hash=digest(args.input)
-    meshes=import_model(args.input)
-    report["warnings"].extend(formats.notes(args.input))
+    meshes=import_model(args.input,report["warnings"])
     if meshes is None:
         from preserve import preserve
         report["bone_names"]={"scheme":"source","requested":args.names}

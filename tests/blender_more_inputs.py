@@ -61,6 +61,11 @@ def vrm(path,**extra):
     doc.update(extensions={"VRMC_vrm":{"specVersion":"1.0"}},extensionsUsed=["VRMC_vrm"],**extra)
     body=json.dumps(doc).encode();body+=b" "*(-len(body)%4)
     path.write_bytes(struct.pack("<4sII",b"glTF",2,20+len(body)+len(rest))+struct.pack("<I4s",len(body),b"JSON")+body+rest)
+def seconds(path):
+    """Length of the first clip in a GLB, read from its JSON chunk."""
+    raw=path.read_bytes();n,=struct.unpack("<I",raw[12:16]);doc=json.loads(raw[20:20+n])
+    times=[doc["accessors"][s["input"]] for s in doc["animations"][0]["samplers"]]
+    return max(t["max"][0] for t in times)-min(t["min"][0] for t in times)
 def job(path,out,formats):
     r=subprocess.run(autorig.command(bpy.app.binary_path,path,out,formats),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors="replace",timeout=100)
     report=json.loads((out/"report.json").read_text(encoding="utf-8"))
@@ -84,6 +89,16 @@ def run(d):
     (d/"broken.usda").write_text("not usd");rejects(d/"broken.usda","")
     reset();rigged();bpy.ops.wm.usd_export(filepath=str(d/"rigged.usdc"))
     check(read(d/"rigged.usdc") is None,"a rigged USD goes to the preserve route")
+    for rate in (30,60):
+        reset();rigged();scene=bpy.context.scene;scene.render.fps=rate;scene.frame_start=1;scene.frame_end=rate+1
+        bone=bpy.data.objects["rig"].pose.bones["spine"];bone.rotation_mode="XYZ"
+        for frame,angle in ((1,0),(rate+1,.5)):
+            bone.rotation_euler.x=angle;bone.keyframe_insert("rotation_euler",frame=frame)
+        p=d/f"moving{rate}.usdc";bpy.ops.wm.usd_export(filepath=str(p),export_animation=True)
+        report=job(p,d/f"usd_job{rate}",["glb","fbx"])
+        check(report["status"]=="PASS","the worker preserves an animated USD at %d time codes per second"%rate)
+        length=seconds(d/f"usd_job{rate}"/"character.glb")
+        check(abs(length-1)<.02,f"a one second clip lasts {length:.3f} s")
     # VRM
     reset();box();vrm(d/"box.vrm");sized(d/"box.vrm")
     reset();box();vrm(d/"needs.vrm",extensionsRequired=["TEST_unknown"]);rejects(d/"needs.vrm","could not read this VRM file")
@@ -114,6 +129,14 @@ def run(d):
     check(volume(meshes[0])*volume(meshes[1])>0,"a mirrored mesh keeps its faces pointing the same way")
     check(not mark.exists() and not bpy.data.texts and len(bpy.data.scenes)==1,"scripts did not run and were not carried over")
     check(Path(bpy.path.abspath(bpy.data.images["skin"].filepath)).is_file(),"a relative texture path still resolves")
+    reset();o=box();o.data.transform(Matrix.Scale(100,4));bpy.context.scene.unit_settings.scale_length=.01
+    save(d/"centimetres.blend");sized(d/"centimetres.blend")
+    reset();box();bpy.context.scene.collection.objects.link(bpy.data.objects.new("hair",bpy.data.curves.new("hair","CURVE")))
+    save(d/"curve.blend");warnings=[];import_model(d/"curve.blend",warnings)
+    check(len(warnings)==1 and "hair" in warnings[0],"a visible curve is named in a warning")
+    reset();part=box();coll=bpy.data.collections.new("parts");bpy.context.scene.collection.objects.unlink(part);coll.objects.link(part)
+    place=bpy.data.objects.new("place",None);place.instance_type="COLLECTION";place.instance_collection=coll
+    bpy.context.scene.collection.objects.link(place);save(d/"instances.blend");rejects(d/"instances.blend","make instances real")
     reset();rigged();save(d/"rigged.blend");rejects(d/"rigged.blend","has a skeleton")
     reset();box().modifiers.new("bevel","BEVEL");save(d/"modifier.blend");rejects(d/"modifier.blend","modifiers or shape keys")
     reset();box().shape_key_add(name="Basis");save(d/"shapes.blend");rejects(d/"shapes.blend","modifiers or shape keys")

@@ -1,9 +1,10 @@
-"""PLY, USD, VRM and BLEND readers for import_model. Sources are only ever read."""
+"""PLY, USD, VRM and BLEND readers for import_model. Sources are only ever read.
+A reader may return a list of warnings for the report."""
 import bpy
 from pathlib import Path
 from mathutils import Matrix
 from fit import FitError
-from formats import problem,unreadable,unsupported
+import formats
 
 def call(op,**options):
     # Importer options differ between Blender versions, so drop unknown ones.
@@ -12,16 +13,25 @@ def call(op,**options):
 
 def usd(path):
     op=bpy.ops.wm.usd_import
-    scale=1.
+    # Newer Blender versions only expose the bundled USD module on request.
+    if hasattr(bpy.utils,"expose_bundled_modules"):bpy.utils.expose_bundled_modules()
+    # A guess would give a wrong size or speed that no later check can notice.
+    try:from pxr import Usd,UsdGeom
+    except ImportError as exc:raise FitError(formats.USD_UNREADABLE) from exc
+    stage=Usd.Stage.Open(str(path))
+    rate=stage.GetTimeCodesPerSecond()
     # Blender 4.3 ignores metersPerUnit; later versions convert it themselves.
-    if "apply_unit_conversion_scale" not in op.get_rna_type().properties.keys():
-        try:from pxr import Usd,UsdGeom
-        except ImportError:print("AUTORIG | USD units unavailable; reading the file as metres",flush=True)
-        else:scale=UsdGeom.GetStageMetersPerUnit(Usd.Stage.Open(str(path)))
+    known="apply_unit_conversion_scale" in op.get_rna_type().properties.keys()
+    scale=1. if known else UsdGeom.GetStageMetersPerUnit(stage)
+    del stage
     call(op,filepath=str(path),scale=scale,apply_unit_conversion_scale=True,set_frame_range=False,
         import_cameras=False,import_curves=False,import_lights=False,import_volumes=False,import_points=False,
         import_skeletons=True,import_blendshapes=True,support_scene_instancing=False,
         import_textures_mode="IMPORT_PACK",validate_meshes=True,create_world_material=False)
+    # Keys are placed on raw time codes, so the scene must run at the stage's rate.
+    if rate>0 and any(o.type=="ARMATURE" for o in bpy.context.scene.objects):
+        render=bpy.context.scene.render
+        render.fps,render.fps_base=formats.frame_rate(rate)
 
 def blend(path):
     """Append the visible meshes of the active scene to an empty session, so nothing else in the file comes along."""
@@ -30,13 +40,17 @@ def blend(path):
     seen=[o for o in bpy.context.scene.objects if o.visible_get(view_layer=layer)]
     meshes=[o for o in seen if o.type=="MESH" and len(o.data.vertices)]
     if any(o.type=="ARMATURE" for o in seen) or any(o.find_armature() for o in meshes):
-        raise FitError("This BLEND file has a skeleton. Export the character from Blender as FBX or GLB to keep its rig, or remove the armature to make a new one")
-    if not meshes:raise FitError("This BLEND file has no visible mesh in its active scene")
+        raise FitError(formats.BLEND_SKELETON)
+    warnings=formats.ignored(seen)
+    if not meshes:raise FitError(formats.BLEND_NOT_MESH if warnings else formats.BLEND_EMPTY)
     if any(o.library or o.data.library for o in meshes):
-        raise FitError("This BLEND file links meshes from another file. Make them local in Blender and save a copy")
+        raise FitError(formats.BLEND_LINKED)
     if any(o.modifiers or o.data.shape_keys for o in meshes):
-        raise FitError("This BLEND file has modifiers or shape keys on a visible mesh. Apply them in Blender and save a copy")
-    placed={o.name:o.matrix_world.copy() for o in meshes}
+        raise FitError(formats.BLEND_MODIFIED)
+    # The empty session uses metres, so apply the file's own unit scale.
+    units=bpy.context.scene.unit_settings
+    metres=Matrix.Scale(1. if units.system=="NONE" else units.scale_length,4)
+    placed={o.name:metres@o.matrix_world for o in meshes}
     images={i.name:bpy.path.abspath(i.filepath) for i in bpy.data.images if not i.library and i.filepath.startswith("//")}
     bpy.ops.wm.read_factory_settings(use_empty=True)
     names=list(placed)
@@ -58,6 +72,7 @@ def blend(path):
     for i in bpy.data.images:
         if i.name in images:i.filepath=images[i.name]
     bpy.context.view_layer.update()
+    return warnings
 
 READERS={".ply":lambda p:call(bpy.ops.wm.ply_import,filepath=str(p)),
          ".vrm":lambda p:call(bpy.ops.import_scene.gltf,filepath=str(p)),
@@ -65,9 +80,9 @@ READERS={".ply":lambda p:call(bpy.ops.wm.ply_import,filepath=str(p)),
 
 def load(path):
     path=Path(path);reader=READERS.get(path.suffix.lower())
-    if not reader:raise FitError(unsupported(path))
-    found=problem(path)
+    if not reader:raise FitError(formats.unsupported(path))
+    found=formats.problem(path)
     if found:raise FitError(found)
-    try:reader(path)
+    try:return formats.notes(path)+(reader(path) or [])
     except FitError:raise
-    except Exception as exc:raise FitError(unreadable(path,exc)) from exc
+    except Exception as exc:raise FitError(formats.unreadable(path,exc)) from exc
