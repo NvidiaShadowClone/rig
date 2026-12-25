@@ -1,10 +1,14 @@
 """Rigid and ignored objects: name matching, chosen bones and unchanged shape. No Blender needed."""
-import unittest
+import io, sys, tempfile, unittest
+from pathlib import Path
+from unittest.mock import patch, MagicMock
 import numpy as np
 from mesh_tools import ROOT, load_glb, edges_of, pose
 import parts
 from fit import Bone, fit, sampled_surface
 from weights import geometry_weights, verify
+sys.path.insert(0, str(ROOT))
+import autorig
 
 NAMES = ["Body", "Hat", "Sword_L", "Sword_R", "Armor=Left", "Cape[1]"]
 
@@ -129,6 +133,42 @@ class Mannequin(unittest.TestCase):
         self.assertEqual(parts.suggest("Ground", False, 0), '--ignore "Ground"')
         self.assertIn("smooth", parts.suggest("Chatter", False, 0))
         self.assertIn("far", parts.suggest("Thing", False, .5))
+
+
+class Launcher(unittest.TestCase):
+    def test_default_command_is_unchanged(self):
+        cmd = autorig.command("b", "in", "out", ["glb"])
+        self.assertFalse([a for a in cmd if a.startswith(("--rigid", "--ignore", "--list"))])
+
+    def test_options_survive_the_crash_retry(self):
+        cmds = []
+
+        def popen(cmd, **_):
+            cmds.append(cmd)
+            p = MagicMock()
+            p.stdout = io.StringIO("AUTORIG | Generating Blender heat weights\n")
+            p.wait.return_value = -11 if len(cmds) == 1 else 1
+            return p
+        with tempfile.TemporaryDirectory() as d, patch.object(autorig.subprocess, "Popen", side_effect=popen):
+            autorig.run_job("b", Path(d) / "m.glb", Path(d), ["glb"], emit=lambda x: None, rigid=["-Hat=head", "Sword"], ignore=["Floor"])
+        self.assertEqual(len(cmds), 2)
+        for cmd in cmds:
+            self.assertEqual(cmd[-3:], ["--rigid=-Hat=head", "--rigid=Sword", "--ignore=Floor"])
+
+    def test_list_parts_prints_objects_without_a_job(self):
+        done = MagicMock(returncode=0, stdout='noise\nAUTORIG | PART "Hat" | 8 vertices | --rigid "Hat"\n')
+        with tempfile.TemporaryDirectory() as d:
+            model = Path(d) / "m.glb"
+            model.touch()
+            argv = ["autorig.py", str(model), "--blender", str(model), "--output", str(Path(d) / "out"), "--list-parts", "--ignore", "Floor"]
+            out = io.StringIO()
+            with patch.object(sys, "argv", argv), patch.object(sys, "stdout", out), \
+                    patch.object(autorig.subprocess, "run", return_value=done) as ran:
+                self.assertEqual(autorig.main(), 0)
+            self.assertEqual(ran.call_args[0][0][-2:], ["--ignore=Floor", "--list-parts"])
+            self.assertIn('"Hat" | 8 vertices', out.getvalue())
+            self.assertNotIn("noise", out.getvalue())
+            self.assertEqual([p.name for p in Path(d).iterdir()], ["m.glb"])
 
 
 if __name__ == "__main__":
