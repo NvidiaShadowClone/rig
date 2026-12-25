@@ -41,7 +41,7 @@ class App(tk.Tk):
         self.label(left,"OUTPUT DIRECTORY",fg=MUTED).pack(anchor="w",pady=(10,4))
         self.path_row(left,self.output,self.pick_output)
         self.label(left,"SKINNING METHOD",fg=MUTED).pack(anchor="w",pady=(10,4))
-        ttk.Combobox(left,state="readonly",textvariable=self.method,values=("auto","geometry","heat")).pack(fill="x")
+        ttk.Combobox(left,state="readonly",textvariable=self.method,values=("auto","geometry","heat","voxel")).pack(fill="x")
         self.label(left,"VALIDATION PROFILE",fg=MUTED).pack(anchor="w",pady=(10,4))
         ttk.Combobox(left,state="readonly",textvariable=self.validation,values=("strict","relaxed")).pack(fill="x")
         self.label(left,"HAND DETAIL",fg=MUTED).pack(anchor="w",pady=(10,4))

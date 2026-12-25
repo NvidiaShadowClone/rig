@@ -136,7 +136,7 @@ def main():
     parser.add_argument("--blender",default=find_blender())
     parser.add_argument("--output",type=Path,default=ROOT/"output")
     parser.add_argument("--formats",nargs="+",choices=["blend","fbx","glb"],default=["blend","fbx","glb"])
-    parser.add_argument("--method",choices=["auto","geometry","heat"],default="auto")
+    parser.add_argument("--method",choices=["auto","geometry","heat","voxel"],default="auto")
     parser.add_argument("--validation",choices=["strict","relaxed"],default="strict")
     parser.add_argument("--threads",type=int,default=0,help="Blender CPU threads, 0 for automatic sizing")
     parser.add_argument("--timeout",type=float,default=JOB_TIMEOUT/60,help="Minutes allowed per Blender run, 0 for no limit")
