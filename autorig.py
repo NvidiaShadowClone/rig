@@ -9,6 +9,7 @@ from resources import worker_count,worker_env
 ROOT=Path(__file__).resolve().parent
 EXTS={".glb",".gltf",".fbx",".obj",".stl"}
 TESTED_BLENDER=(4,3)
+NAME_SCHEMES=("autorig","mixamo","unreal","unity","vrm","godot")
 JOB_TIMEOUT=60*60
 
 def blender_rank(path):
@@ -40,12 +41,13 @@ def create_job(output,source):
     dest=output/(safe+"_"+datetime.now().strftime("%Y%m%d_%H%M%S")+"_"+uuid.uuid4().hex[:6])
     dest.mkdir(parents=True,exist_ok=False); return dest
 
-def command(blender,source,dest,formats,method="auto",validation="strict",threads=0,hands="auto",orientation="auto",collision="strict",markers=None,rig="controls"):
+def command(blender,source,dest,formats,method="auto",validation="strict",threads=0,hands="auto",orientation="auto",collision="strict",markers=None,rig="controls",names="autorig"):
     cmd=[str(blender),"--background","--factory-startup","--disable-autoexec","-t",str(worker_count(threads)),
             "--python-exit-code","1","--python",str(ROOT/"engine"/"worker.py"),"--",
             "--input",str(source),"--output",str(dest),"--formats",*formats,
             "--method",method,"--validation",validation,"--hands",hands,"--orientation",orientation,"--collision",collision,"--rig",rig]
     if markers:cmd+=["--markers",str(markers)]
+    cmd+=["--names",names]
     return cmd
 
 def get_report(dest,code):
@@ -66,12 +68,12 @@ def get_report(dest,code):
     path.write_text(json.dumps(data,indent=2),encoding="utf-8")
     return data
 
-def run_job(blender,source,output,formats,method="auto",validation="strict",threads=0,emit=print,on_process=None,hands="auto",orientation="auto",collision="strict",markers=None,rig="controls",timeout=JOB_TIMEOUT):
+def run_job(blender,source,output,formats,method="auto",validation="strict",threads=0,emit=print,on_process=None,hands="auto",orientation="auto",collision="strict",markers=None,rig="controls",timeout=JOB_TIMEOUT,names="autorig"):
     """timeout is in seconds for each Blender run; 0 waits forever."""
     threads=worker_count(threads)
     dest=create_job(output,source)
     emit("JOB "+str(dest))
-    cmd=command(blender,source,dest,formats,method,validation,threads,hands,orientation,collision,markers,rig)
+    cmd=command(blender,source,dest,formats,method,validation,threads,hands,orientation,collision,markers,rig,names=names)
     # No shell, no network requests. Keep log outside worker's empty directory check.
     log=dest.parent/(dest.name+".log")
     with log.open("w",encoding="utf-8") as stream:
@@ -112,7 +114,7 @@ def run_job(blender,source,output,formats,method="auto",validation="strict",thre
             note="Blender stopped during heat binding. Retrying with geometry weights and one thread."
             stream.write(note+"\n")
             emit("AUTORIG | "+note)
-            cmd=command(blender,source,dest,formats,"geometry",validation,1,hands,orientation,collision,markers,rig)
+            cmd=command(blender,source,dest,formats,"geometry",validation,1,hands,orientation,collision,markers,rig,names=names)
     data=get_report(dest,code)
     if expired.is_set() and data["status"]!="PASS":
         data["error"]=f"Blender was stopped at the {timeout/60:g} minute time limit. Last step: "+(stage.removeprefix("AUTORIG | ") or "starting")
@@ -145,6 +147,7 @@ def main():
     parser.add_argument("--collision",choices=["report","strict","off"],default="strict")
     parser.add_argument("--markers",type=Path,help="Optional joint-marker JSON for exactly one input")
     parser.add_argument("--rig",choices=["controls","deform"],default="controls")
+    parser.add_argument("--names",choices=NAME_SCHEMES,default="autorig",help="Bone names used in FBX and GLB; BLEND keeps the native names")
     parser.add_argument("--edit-markers",type=Path,help="Open an interactive marker editor for one model; specify --markers for output")
     parser.add_argument("--gui",action="store_true")
     args=parser.parse_args()
@@ -165,7 +168,7 @@ def main():
     args.output=args.output.resolve(); args.output.mkdir(parents=True,exist_ok=True)
     failed=0
     for p in items:
-        _,data=run_job(args.blender,p,args.output,args.formats,args.method,args.validation,args.threads,hands=args.hands,orientation=args.orientation,collision=args.collision,markers=args.markers,rig=args.rig,timeout=max(0,args.timeout)*60)
+        _,data=run_job(args.blender,p,args.output,args.formats,args.method,args.validation,args.threads,hands=args.hands,orientation=args.orientation,collision=args.collision,markers=args.markers,rig=args.rig,timeout=max(0,args.timeout)*60,names=args.names)
         failed+=data["status"]!="PASS"
     print(f"Batch complete: {len(items)-failed} accepted, {failed} rejected.")
     return int(failed>0)
