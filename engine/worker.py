@@ -13,7 +13,7 @@ from markers import load as load_markers, from_bones as marker_points, construct
 from controls import build_controls, validate_controls, CONTROL_NAMES, align_chain_rolls
 from weights import geometry_weights, sanitize, verify, normalize, smooth_series
 
-import relaxed,adaptive,refine
+import relaxed,adaptive,refine,placement
 from surface import measures
 from seams import weld, edge_peak
 VERSION="0.7.0"
@@ -539,13 +539,31 @@ def run(args,report):
                                 review_joints=report.get("review_joints",[])))
             if any(args.output.iterdir()):raise
 
+def place_model(args,report,body,data,bones,notes,markers):
+    """Scale and ground every mesh and the skeleton together, once the model is known to be upright."""
+    m,record=placement.describe(data[body][0],[d[0] for d in data.values()],args.height,args.ground,
+                                report["orientation"]["rotation_matrix"],markers)
+    report["placement"]=record
+    stats=record["measured"]
+    log("Measured height %.4g, lowest point %.4g, centre %.4g from the origin"%(stats["height"],stats["lowest_point"],stats["center_offset"]))
+    note=placement.warning(stats["height"]) if args.height is None else None
+    if note:report["warnings"].append(note)
+    if m is None:return bones,notes
+    log("Applying height and ground placement")
+    for o,(v,e,t) in list(data.items()):
+        o.data.transform(Matrix(m.tolist()));o.data.update()
+        data[o]=(placement.apply(m,v),e,t)
+    return placement.move_bones(m,bones),placement.move_notes(m,notes)
+
 def solve(args,report,skip):
+    args.height=placement.check_height(args.height)
     log("Importing "+str(args.input))
     from preserve import digest
     if args.input.suffix.lower() in ('.fbx','.glb') and args.input.suffix.lower()[1:] in args.formats:
         args.original_hash=digest(args.input)
     meshes=import_model(args.input)
     if meshes is None:
+        placement.refuse_rigged(args.height,args.ground)
         from preserve import preserve
         return preserve(args,report)
     body,data=select_body(meshes)
@@ -598,6 +616,7 @@ def solve(args,report,skip):
             report["review_joints"]=last["review_joints"]
             raise FitError(last["reason"])
         bones,notes,containment=orient_and_fit(body,data,report,args.orientation,args.hands,markers,marker_matrix)
+    bones,notes=place_model(args,report,body,data,bones,notes,markers)
     v,e,t=data[body]
     report["fit"]=notes
     report["skeleton"]=[{"name":b.name,"parent":b.parent,"head":b.head.tolist(),"tail":b.tail.tolist(),"region":b.region} for b in bones]
@@ -804,6 +823,8 @@ def main():
     parser.add_argument("--collision",choices=["report","strict","off"],default="strict")
     parser.add_argument("--markers",type=Path)
     parser.add_argument("--rig",choices=["controls","deform"],default="controls")
+    parser.add_argument("--height",type=float)
+    parser.add_argument("--ground",action="store_true")
     args=parser.parse_args(sys.argv[sys.argv.index("--")+1:])
     args.input=args.input.resolve(); args.output=args.output.resolve()
     args.formats=list(dict.fromkeys(args.formats))

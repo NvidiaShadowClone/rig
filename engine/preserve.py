@@ -1,5 +1,6 @@
 """Round-trip an already skinned model without replacing its bind or action."""
 import bpy, numpy as np, shutil, math
+import placement
 from mathutils.kdtree import KDTree
 from fit import FitError
 
@@ -52,6 +53,9 @@ def preserve(args,report):
     fps=bpy.context.scene.render.fps; base=bpy.context.scene.render.fps_base
     size=float(np.ptp(ref[0],axis=0).max())
     if size<1e-7:raise FitError('Empty skin bounds')
+    report['placement']=placement.describe(ref[0],[ref[0]])[1]
+    note=placement.warning(report['placement']['measured']['height'],rigged=True)
+    if note:report['warnings'].append(note)
     report.update(selected_method='Preserve source skeleton and animation',fit={'bone_count':len(bones)},
                   source_frames=span,export_verification=[])
     stage=args.output/'.staging';stage.mkdir()
