@@ -21,7 +21,7 @@ def pair_allowed(a,b):
     if b.startswith("digit.") and a.startswith("arm."):return b.split(".")[1]!=a.split(".")[1]
     return a!=b
 
-def overlaps(vertices,regions):
+def overlaps(vertices,regions,contacts=None):
     verts=vertices.tolist()
     trees={}; bounds={};out={}
     for a,t in regions.items():
@@ -37,26 +37,43 @@ def overlaps(vertices,regions):
                 trees[name]=BVHTree.FromPolygons(verts,regions[name].tolist(),all_triangles=True,epsilon=0.0)
         hits=trees[a].overlap(trees[b])
         # Exclude topology-adjacent triangles (same vertex indices).
-        n=sum(not np.isin(regions[a][i],regions[b][j]).any() for i,j in hits)
-        if n:out[key]=int(n)
+        hits=[(i,j) for i,j in hits if not np.isin(regions[a][i],regions[b][j]).any()]
+        if hits:out[key]=len(hits)
+        if hits and contacts is not None:contacts[key]=np.array(hits)
     return out
+
+def near_contact(centers,touched,radius):
+    """Triangles of one region within radius of those that touch at rest."""
+    seeds=centers[np.unique(touched)];seeds=seeds[::len(seeds)//1000+1]
+    near=np.zeros(len(centers),bool)
+    for i in range(0,len(centers),2048):
+        near[i:i+2048]=(((centers[i:i+2048,None]-seeds)**2).sum(2)<=radius**2).any(1)
+    return near
 
 def audit(rig,body,v,t,primary,bones,front,pose_set,poses,evaluated,mode):
     if mode=="off":return {"mode":"off","status":"SKIPPED","passed":True}
     regs=make_regions(t,primary,bones)
     pose_set(rig,[])
-    baseline=overlaps(evaluated(body),regs)
-    records=[];flagged=0
+    rest=evaluated(body);touching={}
+    baseline=overlaps(rest,regs,touching)
+    # A pair that touches at rest hides equally large contacts elsewhere, so
+    # hits away from the rest contact on both sides are reported for review.
+    radius=.03*float(np.ptp(rest,axis=0).max())
+    around={k:[near_contact(rest[regs[x]].mean(1),hits[:,i],radius) for i,x in enumerate(k.split(" | "))] for k,hits in touching.items()}
+    records=[];flagged=0;moved=0
     try:
         for name,changes in poses(front,rig):
             pose_set(rig,changes)
-            hit=overlaps(evaluated(body),regs)
+            found={};hit=overlaps(evaluated(body),regs,found)
             new={k:n-baseline.get(k,0) for k,n in hit.items() if n>baseline.get(k,0)}
-            flags={k:n for k,n in new.items() if n>=max(12,round(.003*min(len(regs[x]) for x in k.split(" | "))))}
+            limit={k:max(12,round(.003*min(len(regs[x]) for x in k.split(" | ")))) for k in hit}
+            flags={k:n for k,n in new.items() if n>=limit[k]}
             flagged+=len(flags)
-            records.append({"pose":name,"pairs":hit,"new_overlap_pairs":new,"flagged":flags})
+            away={k:int((~around[k][0][found[k][:,0]]&~around[k][1][found[k][:,1]]).sum()) for k in hit if k in around and k not in flags}
+            away={k:n for k,n in away.items() if n>=limit[k]};moved+=len(away)
+            records.append({"pose":name,"pairs":hit,"new_overlap_pairs":new,"flagged":flags,"moved_contacts":away})
     finally:pose_set(rig,[])
-    return {"mode":mode,"status":"FLAGGED" if flagged else "CLEAR","regions":{k:len(v) for k,v in regs.items()},
+    return {"mode":mode,"status":"FLAGGED" if flagged else "REVIEW" if moved else "CLEAR","regions":{k:len(v) for k,v in regs.items()},
             "baseline":baseline,"flagged_pairs":flagged,"poses":records,
             "passed":bool(mode!="strict" or not flagged),
             "scope":"BVH triangle overlap counts for separated dominant regions of body only; not full self-intersection or garment checking"}

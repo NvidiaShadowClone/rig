@@ -763,6 +763,8 @@ def solve(args,report,skip):
     if not ok: raise FitError("Final deformation validation failed")
     log("Auditing posed cross-region overlaps")
     report["overlap_audit"]=audit(rig,body,v,joined.triangles(t),primary,bones,front,pose_set,poses,evaluated,args.collision)
+    if report["overlap_audit"]["status"]=="REVIEW":
+        report["warnings"].append("Body parts that touch in the bind pose also meet in other places in some test poses. Check "+", ".join(p["pose"] for p in report["overlap_audit"]["poses"] if p["moved_contacts"])+".")
     if not report["overlap_audit"]["passed"]:raise FitError("Strict cross-region overlap audit failed")
     stage=args.output/".staging"; stage.mkdir()
     try:
