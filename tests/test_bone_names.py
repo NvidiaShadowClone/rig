@@ -170,5 +170,31 @@ class RenameTests(unittest.TestCase):
         self.assertEqual(rename_bones([Bone("thigh_twist.L", 0, 0, "thigh.L", "")], table)[0].parent, "LeftUpperLeg")
 
 
+class LauncherTests(unittest.TestCase):
+    def test_command_passes_the_scheme(self):
+        cmd = autorig.command("blender", "a.glb", "out", ["fbx"], names="vrm")
+        self.assertEqual(cmd[cmd.index("--names") + 1], "vrm")
+        cmd = autorig.command("blender", "a.glb", "out", ["fbx"])
+        self.assertEqual(cmd[cmd.index("--names") + 1], "autorig")
+
+    def test_job_passes_the_scheme(self):
+        seen = []
+        def command(*a, **k):
+            seen.append(k.get("names"))
+            return [sys.executable, "-c", "raise SystemExit(2)"]
+        with tempfile.TemporaryDirectory() as d, patch.object(autorig, "command", command):
+            autorig.run_job("blender", Path("hero.glb"), Path(d), ["glb"], emit=lambda s: None, names="unity")
+        self.assertEqual(seen, ["unity"])
+
+    def test_cli_and_worker_offer_the_same_schemes(self):
+        self.assertEqual(autorig.NAME_SCHEMES, SCHEMES)
+
+    def test_naming_module_needs_no_blender(self):
+        tree = ast.parse((ROOT / "engine" / "naming.py").read_text(encoding="utf-8"))
+        found = {n.module if isinstance(n, ast.ImportFrom) else n.names[0].name
+                 for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))}
+        self.assertLessEqual(found, {"contextlib", "dataclasses"})
+
+
 if __name__ == "__main__":
     unittest.main()
